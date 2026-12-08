@@ -26,6 +26,10 @@ Hardware (dedicated devices) is out of scope for now. The protocol comes first.
 
 You don't need to be a cryptographer. Reading papers, comparing existing protocols, writing down threat models and asking hard questions all help.
 
+## Verification
+
+Machine-checkable models of the handshake invariants (cookie gate, byte accounting, allocation bounds) live in [verification/](verification/). They run with stock Z3. See issue [#20](https://github.com/codehubbers/mesh/issues/20).
+
 ## License
 
 [MIT](LICENSE)

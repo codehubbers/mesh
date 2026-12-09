@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 code >_ hub (see ../LICENSE)
 """Z3 model of the mesh handshake: cookie gating, byte accounting, bounded allocation.
 
 Tracks issue #20 and the "Cookie and amplification budget" and "Fragmentation
@@ -26,6 +25,8 @@ State, per source::
     V        responder believes the source is verified (cookie accepted)
     VT       ground truth: a *valid* cookie really was presented
     A        bytes of reassembly state allocated for the source
+    K        cookie replies sent while no valid cookie had been presented
+    H        handshake cells sent while no valid cookie had been presented
 
 Properties (all must hold together):
 
@@ -34,6 +35,12 @@ Properties (all must hold together):
                    acks, retransmissions and handshake cells all count, and
                    every cell costs its full padded size.
 * P3 bound         A <= L, the per-source reassembly limit.
+* P4 one cookie    until a valid cookie is seen, at most one cookie reply
+                   (SUITE_2.md, cookie step 2).
+* P5 handshake gate no handshake cell before a valid cookie (step 3, read
+                   strictly: "continue the handshake" only after the cookie).
+                   P2 still charges handshake cells, so the budget also holds
+                   under the looser reading; see ``LOOSE_READING_PROPERTIES``.
 
 The guarded configuration is proved for all steps by induction (an inductive
 invariant that implies P1-P3). Every weakened configuration is run through
@@ -94,6 +101,10 @@ class Config:
     # False lets the environment trigger any send at any time, which is a
     # larger (more conservative) set of behaviours.
     require_cause: bool = True
+    # At most one cookie reply before verification (SUITE_2.md step 2).
+    one_cookie_reply: bool = True
+    # No handshake cell before verification (SUITE_2.md step 3, strict reading).
+    handshake_gate: bool = True
     # Whether the proof is expected to hold.
     expect_safe: bool = True
 
@@ -140,8 +151,20 @@ VARIANTS: Tuple[Config, ...] = (
     ),
     Config(
         name="padding_unaccounted",
-        description="cookie replies are counted at payload size, not padded cell size",
-        unpadded=frozenset({"cookie_reply"}),
+        description="responder cells are counted at payload size, not padded cell size",
+        unpadded=frozenset(SEND_KINDS),
+        expect_safe=False,
+    ),
+    Config(
+        name="repeated_cookie_reply",
+        description="more than one cookie reply allowed before verification",
+        one_cookie_reply=False,
+        expect_safe=False,
+    ),
+    Config(
+        name="handshake_before_cookie",
+        description="handshake cells allowed before a valid cookie (budget only)",
+        handshake_gate=False,
         expect_safe=False,
     ),
 )
@@ -169,6 +192,8 @@ class State:
         self.V = z3.Bool(f"V_{tag}")
         self.VT = z3.Bool(f"VT_{tag}")
         self.A = z3.Int(f"A_{tag}")
+        self.K = z3.Int(f"K_{tag}")
+        self.H = z3.Int(f"H_{tag}")
 
     def as_dict(self, model: z3.ModelRef) -> Dict[str, object]:
         def val(x):
@@ -182,6 +207,8 @@ class State:
             "V": val(self.V),
             "VT": val(self.VT),
             "A": val(self.A),
+            "K": val(self.K),
+            "H": val(self.H),
         }
 
 
@@ -219,6 +246,8 @@ def init(s: State) -> z3.BoolRef:
         z3.Not(s.V),
         z3.Not(s.VT),
         s.A == 0,
+        s.K == 0,
+        s.H == 0,
     )
 
 
@@ -238,12 +267,13 @@ def step(cfg: Config, p: Params, s: State, t: State, i: Inputs) -> z3.BoolRef:
     same_A = t.A == s.A
     same_S = z3.And(t.S_wire == s.S_wire, t.S_acct == s.S_acct)
     same_R = t.R == s.R
+    same_KH = z3.And(t.K == s.K, t.H == s.H)
     recv = t.R == s.R + p.C  # every received cell is a full cell, padding included
 
     cases: List[z3.BoolRef] = []
 
     # recv_cell: plain initiator cell (padding, anything without a cookie).
-    cases.append(z3.And(i.ev == 0, recv, same_S, same_V, same_VT, same_A))
+    cases.append(z3.And(i.ev == 0, recv, same_S, same_V, same_VT, same_A, same_KH))
 
     # recv_cookie: the cookie is only really valid if the environment says so.
     accepted = i.cookie_valid if cfg.validate_cookie else z3.BoolVal(True)
@@ -255,11 +285,18 @@ def step(cfg: Config, p: Params, s: State, t: State, i: Inputs) -> z3.BoolRef:
             t.V == z3.Or(s.V, accepted),
             t.VT == z3.Or(s.VT, i.cookie_valid),
             same_A,
+            same_KH,
         )
     )
 
     # recv_fragment: declared length d. Allocate only when every guard passes,
     # otherwise reject and leave the allocation alone (fail closed).
+    #
+    # Deliberately conservative, compared with SUITE_2.md: each fragment adds
+    # its declared length to A again, where the spec counts the declared length
+    # once per reassembly state, and a rejected fragment leaves A unchanged
+    # where the spec drops the state. Both choices only make A larger, so a
+    # bound proved here also holds for the spec's accounting.
     gate = s.V if cfg.cookie_gate else z3.BoolVal(True)
     if cfg.alloc_bound == "bound":
         bound = s.A + i.d <= p.L
@@ -276,6 +313,7 @@ def step(cfg: Config, p: Params, s: State, t: State, i: Inputs) -> z3.BoolRef:
             same_V,
             same_VT,
             t.A == z3.If(allow, s.A + i.d, s.A),
+            same_KH,
         )
     )
 
@@ -289,6 +327,14 @@ def step(cfg: Config, p: Params, s: State, t: State, i: Inputs) -> z3.BoolRef:
             cause = s.R > 0
         if cfg.require_cause and kind == "retransmit":
             cause = s.S_wire > 0
+        # Spec gates, judged by the responder's own view V (it cannot see VT).
+        if cfg.one_cookie_reply and kind == "cookie_reply":
+            guard = z3.And(guard, z3.Or(s.V, s.K < 1))
+        if cfg.handshake_gate and kind == "handshake":
+            guard = z3.And(guard, s.V)
+        unverified = z3.Not(s.VT)
+        t_K = t.K == (z3.If(unverified, s.K + 1, s.K) if kind == "cookie_reply" else s.K)
+        t_H = t.H == (z3.If(unverified, s.H + 1, s.H) if kind == "handshake" else s.H)
         cases.append(
             z3.And(
                 i.ev == 3 + n,
@@ -300,6 +346,8 @@ def step(cfg: Config, p: Params, s: State, t: State, i: Inputs) -> z3.BoolRef:
                 same_A,
                 t.S_wire == s.S_wire + p.C,
                 t.S_acct == s.S_acct + cost,
+                t_K,
+                t_H,
             )
         )
 
@@ -314,14 +362,21 @@ PROPERTIES = {
     "P1_cookie_gate": lambda s, p: z3.Implies(s.A > 0, s.VT),
     "P2_amplification": lambda s, p: z3.Implies(z3.Not(s.VT), s.S_wire <= s.R),
     "P3_alloc_bound": lambda s, p: z3.And(s.A >= 0, s.A <= p.L),
+    "P4_one_cookie_reply": lambda s, p: z3.Implies(z3.Not(s.VT), s.K <= 1),
+    "P5_handshake_gate": lambda s, p: s.H == 0,
 }
 
+ALL_PROPERTIES: Tuple[str, ...] = tuple(PROPERTIES)
+# Step 3 of SUITE_2.md read loosely: handshake cells may go out before the
+# cookie as long as the budget covers them. Everything except P5 must hold.
+LOOSE_READING_PROPERTIES: Tuple[str, ...] = tuple(n for n in PROPERTIES if n != "P5_handshake_gate")
 
-def safe(s: State, p: Params) -> z3.BoolRef:
-    return z3.And(*[f(s, p) for f in PROPERTIES.values()])
+
+def safe(s: State, p: Params, props: Tuple[str, ...] = ALL_PROPERTIES) -> z3.BoolRef:
+    return z3.And(*[PROPERTIES[n](s, p) for n in props])
 
 
-def invariant(s: State, p: Params) -> z3.BoolRef:
+def invariant(s: State, p: Params, props: Tuple[str, ...] = ALL_PROPERTIES) -> z3.BoolRef:
     """Inductive invariant for the guarded configuration.
 
     P1-P3 alone are not inductive: the budget check uses the responder's own
@@ -329,11 +384,13 @@ def invariant(s: State, p: Params) -> z3.BoolRef:
     verified flag to match the ground truth.
     """
     return z3.And(
-        safe(s, p),
+        safe(s, p, props),
         s.R >= 0,
         s.S_wire >= 0,
         s.S_acct == s.S_wire,
         z3.Implies(s.V, s.VT),
+        s.K >= 0,
+        s.H >= 0,
     )
 
 
@@ -380,22 +437,24 @@ def _solver() -> z3.Solver:
     return s
 
 
-def prove_by_induction(cfg: Config, concrete: bool = True) -> ProofResult:
-    """Prove P1-P3 for every step: init => Inv and Inv & step => Inv'."""
+def prove_by_induction(
+    cfg: Config, concrete: bool = True, props: Tuple[str, ...] = ALL_PROPERTIES
+) -> ProofResult:
+    """Prove the properties for every step: init => Inv and Inv & step => Inv'."""
     p = Params(concrete)
     s0, s1 = State("s"), State("t")
     i = Inputs("i")
 
     base = _solver()
-    base.add(*p.constraints, init(s0), z3.Not(invariant(s0, p)))
+    base.add(*p.constraints, init(s0), z3.Not(invariant(s0, p, props)))
     base_res = base.check()
 
     ind = _solver()
     ind.add(
         *p.constraints,
-        invariant(s0, p),
+        invariant(s0, p, props),
         step(cfg, p, s0, s1, i),
-        z3.Not(invariant(s1, p)),
+        z3.Not(invariant(s1, p, props)),
     )
     ind_res = ind.check()
 
@@ -469,7 +528,8 @@ def format_counterexample(cex: Counterexample) -> str:
         label = f"{what}{extra}"
         lines.append(
             f"    {e['step']}: {label:<40} R={st['R']:<5} S_wire={st['S_wire']:<5} "
-            f"S_acct={st['S_acct']:<5} V={st['V']!s:<5} VT={st['VT']!s:<5} A={st['A']}"
+            f"S_acct={st['S_acct']:<5} V={st['V']!s:<5} VT={st['VT']!s:<5} A={st['A']:<5}"
+            f" K={st['K']} H={st['H']}"
         )
     return "\n".join(lines)
 

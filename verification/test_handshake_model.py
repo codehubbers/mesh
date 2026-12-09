@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 code >_ hub (see ../LICENSE)
 """Tests for handshake_model.py: the protected model is proved, weakened ones fail."""
 
 import dataclasses
@@ -18,12 +17,16 @@ WEAKENED = [c for c in hm.VARIANTS if not c.expect_safe]
 # Which property each weakening is expected to break.
 EXPECTED_VIOLATION = {
     "no_cookie_gate": "P1_cookie_gate",
-    "cookie_not_validated": "P1_cookie_gate",
+    # The shortest trace is an invalid cookie followed by a handshake cell (P5);
+    # a fragment that allocates (P1) is one step behind it.
+    "cookie_not_validated": ("P1_cookie_gate", "P5_handshake_gate"),
     "no_alloc_bound": "P3_alloc_bound",
     "loose_alloc_bound": "P3_alloc_bound",
     "ack_unaccounted": "P2_amplification",
     "retransmit_unaccounted": "P2_amplification",
     "padding_unaccounted": "P2_amplification",
+    "repeated_cookie_reply": "P4_one_cookie_reply",
+    "handshake_before_cookie": "P5_handshake_gate",
 }
 
 
@@ -56,7 +59,9 @@ def test_weakened_model_gives_a_counterexample(cfg):
     r = hm.bounded_check(cfg, max_depth=6)
     assert r.status == "sat"
     cex = r.counterexample
-    assert EXPECTED_VIOLATION[cfg.name] in cex.violated
+    expected = EXPECTED_VIOLATION[cfg.name]
+    expected = (expected,) if isinstance(expected, str) else expected
+    assert set(expected) & set(cex.violated)
     assert cex.depth == len(cex.trace) - 1 >= 1
 
 
@@ -118,3 +123,27 @@ def test_run_all_reports_expected_verdicts():
     names = [m["name"] for m in report["models"]]
     assert names[0] == "guarded"
     assert len(names) == len(hm.VARIANTS)
+
+
+def test_two_cookie_replies_need_the_weakened_model():
+    # Budget alone allows a second cookie reply after two received cells.
+    cex = hm.bounded_check(hm.variant("repeated_cookie_reply"), 6).counterexample
+    last = cex.trace[-1]
+    assert [e.get("event") for e in cex.trace[1:]].count("send_cookie_reply") >= 2
+    assert last["state"]["VT"] is False and last["state"]["K"] == 2
+    assert last["state"]["S_wire"] <= last["state"]["R"]  # P2 alone does not catch it
+
+
+def test_handshake_before_cookie_needs_the_weakened_model():
+    cex = hm.bounded_check(hm.variant("handshake_before_cookie"), 6).counterexample
+    last = cex.trace[-1]
+    assert cex.trace[-1]["event"] == "send_handshake"
+    assert last["state"]["VT"] is False and last["state"]["H"] == 1
+    assert cex.violated == ["P5_handshake_gate"]
+
+
+@pytest.mark.parametrize("concrete", [True, False], ids=["cell=1200", "any-cell-size"])
+def test_budget_holds_under_the_loose_reading_of_step_3(concrete):
+    # Handshake cells before the cookie, limited only by the budget: P1-P4 still hold.
+    cfg = dataclasses.replace(hm.GUARDED, handshake_gate=False)
+    assert hm.prove_by_induction(cfg, concrete=concrete, props=hm.LOOSE_READING_PROPERTIES).proved

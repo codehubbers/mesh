@@ -7,7 +7,7 @@ Licensed under the repository's [MIT license](../LICENSE).
 ## Run it
 
 ```sh
-python3 -m venv .venv && . .venv/bin/activate
+python3 -m venv verification/.venv && . verification/.venv/bin/activate
 pip install -r verification/requirements.txt
 
 python verification/handshake_model.py          # human-readable report
@@ -26,6 +26,8 @@ One responder and one unverified source. The responder receives fixed-size cells
 | P1 cookie gate | No reassembly allocation unless a valid cookie was presented. |
 | P2 amplification | Until a valid cookie is seen, bytes on the wire never exceed bytes received. Cookie replies, acks, retransmissions and handshake cells all count. |
 | P3 allocation bound | Allocated reassembly bytes never exceed the per-source limit. |
+| P4 one cookie reply | Until a valid cookie is seen, the responder sends at most one cookie reply (step 2). |
+| P5 handshake gate | No handshake cell goes out before a valid cookie (step 3, strict reading). |
 
 This follows the "Cookie and amplification budget" and "Fragmentation and reassembly" parts of [SUITE_2.md](../SUITE_2.md).
 
@@ -35,12 +37,14 @@ This follows the "Cookie and amplification budget" and "Fragmentation and reasse
 | --- | --- |
 | `guarded` | P1-P3 proved for every step by induction (unsat), for the concrete 1200-byte cell and for any positive cell size and limit. No violation in a bounded search either. |
 | `no_cookie_gate` | Counterexample: a fragment allocates before any cookie. |
-| `cookie_not_validated` | Counterexample: an invalid cookie verifies the source, then a fragment allocates. |
+| `cookie_not_validated` | Counterexample: an invalid cookie verifies the source, then a handshake cell goes out (P5) or a fragment allocates (P1). |
 | `no_alloc_bound` | Counterexample: allocation above the limit after a valid cookie. |
 | `loose_alloc_bound` | Same, with the bound loosened by one cell. |
 | `ack_unaccounted` | Counterexample: acks leave without byte credit, so the wire exceeds the bytes received. |
 | `retransmit_unaccounted` | Same for retransmissions. |
-| `padding_unaccounted` | Same when cookie replies are counted at payload size instead of padded cell size. |
+| `padding_unaccounted` | Same when responder cells are counted at payload size instead of padded cell size. |
+| `repeated_cookie_reply` | Counterexample: two cookie replies before verification. The budget alone allows it, so P2 does not catch it. |
+| `handshake_before_cookie` | Counterexample: a handshake cell before any valid cookie, inside the budget. |
 
 The guarded case is proved with an inductive invariant (the base case and the inductive step are both unsat). Each weakened case is searched with bounded model checking, one step deeper at a time, so the printed trace is a shortest one.
 
@@ -50,5 +54,7 @@ A pass covers only the stated assumptions. It is not a cryptographic proof, an i
 
 - Integers do not overflow, and one reassembly state is modelled per source.
 - The numeric cap (`ALLOC_LIMIT = 4 * 1172`) is a placeholder: SUITE_2.md section 8 leaves the real value open. The symbolic run holds for any limit.
+- Step 3 of SUITE_2.md is read strictly: "continue the handshake" means no handshake cell before a valid cookie (P5). Step 4 still lists handshake messages in the budget, so P2 charges them anyway, and the test suite also proves P1-P4 under the looser reading (handshake cells allowed before the cookie, limited by the budget).
+- Reassembly accounting is conservative: every fragment adds its declared length again, and a rejected fragment leaves the allocation in place instead of dropping the state. Both only make the allocation larger than the spec's accounting, so the bound still holds for the spec.
 - "Valid cookie" is an abstract input. The cookie format, lifetime and rotation are not modelled.
 - Lifetimes, fragment counts, concurrent states, replays and downgrade attempts are not covered yet. Those are the natural next models.

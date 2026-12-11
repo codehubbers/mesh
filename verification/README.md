@@ -42,11 +42,25 @@ This follows the "Cookie and amplification budget" and "Fragmentation and reasse
 | `loose_alloc_bound` | Same, with the bound loosened by one cell. |
 | `ack_unaccounted` | Counterexample: acks leave without byte credit, so the wire exceeds the bytes received. |
 | `retransmit_unaccounted` | Same for retransmissions. |
-| `padding_unaccounted` | Same when responder cells are counted at payload size instead of padded cell size. |
+| `padding_unaccounted` | Counterexample when responder cells are counted at the real payload size (1172 bytes, from WIRE_FORMAT.md: 1200-byte cell minus 28-byte header) instead of the padded cell size. The counter under-counts by only 28 bytes per cell, so the trace is long: 42 cells received, 43 sent, 85 steps (see below). |
+| `padding_unaccounted_synthetic_96` | Synthetic stress test, not a protocol value: cells counted at 96 bytes. Breaks in 3 steps. |
 | `repeated_cookie_reply` | Counterexample: two cookie replies before verification. The budget alone allows it, so P2 does not catch it. |
 | `handshake_before_cookie` | Counterexample: a handshake cell before any valid cookie, inside the budget. |
 
 The guarded case is proved with an inductive invariant (the base case and the inductive step are both unsat). Each weakened case is searched with bounded model checking, one step deeper at a time, so the printed trace is a shortest one.
+
+The cell constants come from [WIRE_FORMAT.md](../WIRE_FORMAT.md): `CELL_SIZE = 1200`, a header of `1 + 1 + 2 + 16 + 8 = 28` bytes (version, type, reserved, routing context, nonce), so `PAYLOAD_BYTES = 1200 - 28 = 1172`. The wire cost of a cell stays 1200 whatever the responder's counter charges.
+
+### Why the padding variant needs depth 85
+
+If the counter charges `c` per sent cell (the wire carries 1200), the responder may send its n-th cell after k received ones iff `n * c <= k * 1200`, and the budget is broken iff `n > k`. The shortest break is n = k + 1, which needs `(k + 1) * c <= k * 1200`, so `k >= c / (1200 - c)`, and the trace is k receives plus k + 1 sends, `2k + 1` steps.
+
+| Charge `c` | k | Steps |
+| --- | --- | --- |
+| 1172 (real payload) | ceil(1172 / 28) = 42 | 85 |
+| 96 (synthetic) | ceil(96 / 1104) = 1 | 3 |
+
+The default search depth (6) is far too shallow for the real case, so `padding_unaccounted` carries its own depth (`bmc_depth = 85`) and is searched at that depth. Z3 cannot refute the shorter traces one step at a time (those queries time out past roughly 35 steps), so shorter traces are excluded in closed form instead: the report prints a lemma, checked by Z3, that no `(k, n)` with fewer steps satisfies the two conditions above. All other variants are still searched from depth 0, one step at a time.
 
 ## Limits
 

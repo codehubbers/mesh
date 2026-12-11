@@ -25,6 +25,7 @@ EXPECTED_VIOLATION = {
     "ack_unaccounted": "P2_amplification",
     "retransmit_unaccounted": "P2_amplification",
     "padding_unaccounted": "P2_amplification",
+    "padding_unaccounted_synthetic_96": "P2_amplification",
     "repeated_cookie_reply": "P4_one_cookie_reply",
     "handshake_before_cookie": "P5_handshake_gate",
 }
@@ -56,7 +57,7 @@ def test_guarded_model_has_no_violation_within_bound():
 
 @pytest.mark.parametrize("cfg", WEAKENED, ids=lambda c: c.name)
 def test_weakened_model_gives_a_counterexample(cfg):
-    r = hm.bounded_check(cfg, max_depth=6)
+    r = hm.run_bmc(cfg, 6)
     assert r.status == "sat"
     cex = r.counterexample
     expected = EXPECTED_VIOLATION[cfg.name]
@@ -147,3 +148,64 @@ def test_budget_holds_under_the_loose_reading_of_step_3(concrete):
     # Handshake cells before the cookie, limited only by the budget: P1-P4 still hold.
     cfg = dataclasses.replace(hm.GUARDED, handshake_gate=False)
     assert hm.prove_by_induction(cfg, concrete=concrete, props=hm.LOOSE_READING_PROPERTIES).proved
+
+
+def test_payload_is_derived_from_the_wire_format_constants():
+    # WIRE_FORMAT.md "Cell layout": version 1, type 1, reserved 2, routing
+    # context 16, nonce 8, then the sealed payload to the end of the cell.
+    assert hm.HEADER_BYTES == 1 + 1 + 2 + 16 + 8 == 28
+    assert hm.PAYLOAD_BYTES == hm.CELL_SIZE - hm.HEADER_BYTES == 1172
+    assert hm.ALLOC_LIMIT == 4 * hm.PAYLOAD_BYTES
+    assert hm.SYNTHETIC_PAYLOAD_BYTES == 96
+
+
+def test_padding_variants_charge_the_real_and_the_synthetic_payload():
+    real = hm.variant("padding_unaccounted")
+    synthetic = hm.variant("padding_unaccounted_synthetic_96")
+    p = hm.Params(True)
+    for kind in hm.SEND_KINDS:
+        assert z3.simplify(hm.accounted_cost(real, p, kind)).as_long() == 1172
+        assert z3.simplify(hm.accounted_cost(synthetic, p, kind)).as_long() == 96
+        # The guarded configuration still charges the full cell.
+        assert z3.simplify(hm.accounted_cost(hm.GUARDED, p, kind)).as_long() == 1200
+
+
+def test_padding_attack_depth_arithmetic():
+    # k received cells and k + 1 sent ones, k >= charged / (cell - charged).
+    assert hm.padding_attack_depth(1200, 1172) == 2 * 42 + 1 == 85  # ceil(1172 / 28) = 42
+    assert hm.padding_attack_depth(1200, 96) == 2 * 1 + 1 == 3  # ceil(96 / 1104) = 1
+    for charged in (96, 600, 1172, 1199):
+        d = hm.padding_attack_depth(1200, charged)
+        assert hm.padding_depth_lemma(1200, charged) == {"below": "unsat", "at": "sat"}
+        k = (d - 1) // 2
+        assert (k + 1) * charged <= k * 1200  # k receives are enough
+        assert k == 1 or k * charged > (k - 1) * 1200  # k - 1 are not
+
+
+def test_real_padding_variant_needs_85_steps_and_the_wire_stays_1200_per_cell():
+    cfg = hm.variant("padding_unaccounted")
+    assert cfg.bmc_depth == 85
+    cex = hm.run_bmc(cfg, 6).counterexample
+    assert cex.depth == 85 and cex.violated == ["P2_amplification"]
+    events = [e["event"] for e in cex.trace[1:]]
+    sends = sum(e.startswith("send_") for e in events)
+    recvs = len(events) - sends
+    last = cex.trace[-1]["state"]
+    assert (recvs, sends) == (42, 43)
+    assert last["R"] == 42 * 1200 and last["S_wire"] == 43 * 1200  # full cells on the wire
+    assert last["S_acct"] == 43 * 1172  # the counter charged payload only
+    assert last["S_acct"] <= last["R"] < last["S_wire"]
+
+
+def test_synthetic_padding_variant_breaks_in_three_steps():
+    cex = hm.run_bmc(hm.variant("padding_unaccounted_synthetic_96"), 6).counterexample
+    assert cex.depth == 3
+    last = cex.trace[-1]["state"]
+    assert (last["R"], last["S_wire"], last["S_acct"]) == (1200, 2400, 192)
+
+
+def test_default_depth_is_too_shallow_for_the_real_padding_variant():
+    # Searching only to the default depth finds nothing: the shortfall is 28
+    # bytes per cell, so the trace is long. This is why bmc_depth exists.
+    cfg = hm.variant("padding_unaccounted")
+    assert hm.bounded_check(cfg, max_depth=6).status == "unsat"

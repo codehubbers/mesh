@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/mesh-wire"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/codehubbers/mesh"

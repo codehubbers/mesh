@@ -20,6 +20,9 @@
 /// Size of a cell on the wire, in bytes.
 pub const CELL_SIZE: usize = 1200;
 
+/// Size of the plaintext cell header, in bytes.
+pub const HEADER_SIZE: usize = 28;
+
 /// Size of the routing context field, in bytes.
 pub const ROUTING_CONTEXT_SIZE: usize = 16;
 
@@ -31,8 +34,6 @@ pub const PAYLOAD_SIZE: usize = CELL_SIZE - HEADER_SIZE;
 
 /// The only wire-format version defined so far.
 pub const VERSION_V1: u8 = 1;
-
-const HEADER_SIZE: usize = 28;
 
 const VERSION_OFFSET: usize = 0;
 const TYPE_OFFSET: usize = 1;
@@ -109,9 +110,22 @@ impl core::error::Error for ParseError {}
 /// implementations are preserved verbatim so a relay can forward a cell it
 /// cannot read; senders that build cells through this type always emit zeros
 /// there, as the format requires.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
     bytes: [u8; CELL_SIZE],
+}
+
+impl core::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Cell")
+            .field("version", &self.version())
+            .field("cell_type", &self.cell_type())
+            .field("reserved", &[self.bytes[2], self.bytes[3]])
+            .field("routing_context", &self.routing_context())
+            .field("nonce", &self.nonce())
+            .field("payload", &"<redacted>")
+            .finish()
+    }
 }
 
 impl Cell {
@@ -161,8 +175,17 @@ impl Cell {
         match self.bytes[TYPE_OFFSET] {
             0 => CellType::Handshake,
             1 => CellType::Transport,
-            _ => CellType::Relay,
+            2 => CellType::Relay,
+            _ => unreachable!(),
         }
+    }
+
+    /// The 28-byte plaintext header, authenticated verbatim as AEAD associated
+    /// data (including the reserved bytes).
+    pub fn header(&self) -> &[u8; HEADER_SIZE] {
+        self.bytes[..HEADER_SIZE]
+            .try_into()
+            .expect("header is fixed size")
     }
 
     /// The 16-byte routing context.
@@ -207,6 +230,15 @@ impl Cell {
     /// Mutable access to the sealed payload area.
     pub fn payload_mut(&mut self) -> &mut [u8] {
         &mut self.bytes[PAYLOAD_OFFSET..]
+    }
+
+    /// Splits the cell into its immutable 28-byte header (AEAD associated data)
+    /// and mutable 1172-byte payload area for in-place encryption or decryption.
+    pub fn split_payload_mut(&mut self) -> (&[u8; HEADER_SIZE], &mut [u8]) {
+        let (header, payload) = self.bytes.split_at_mut(HEADER_SIZE);
+        let header: &[u8] = header;
+        let header: &[u8; HEADER_SIZE] = header.try_into().expect("header is fixed size");
+        (header, payload)
     }
 
     /// The cell as its exact wire bytes.
@@ -258,5 +290,54 @@ mod tests {
         let cell = Cell::new(VERSION_V1, CellType::Handshake).unwrap();
         assert_eq!(cell.payload().len(), PAYLOAD_SIZE);
         assert_eq!(cell.as_bytes().len() - cell.payload().len(), HEADER_SIZE);
+    }
+
+    #[test]
+    fn debug_redacts_payload() {
+        struct Buf {
+            data: [u8; 512],
+            len: usize,
+        }
+
+        impl core::fmt::Write for Buf {
+            fn write_str(&mut self, s: &str) -> core::fmt::Result {
+                let bytes = s.as_bytes();
+                let end = self.len + bytes.len();
+                if end > self.data.len() {
+                    return Err(core::fmt::Error);
+                }
+                self.data[self.len..end].copy_from_slice(bytes);
+                self.len = end;
+                Ok(())
+            }
+        }
+
+        let mut cell = Cell::new(VERSION_V1, CellType::Transport).unwrap();
+        cell.payload_mut().fill(0xAB);
+
+        let mut buf = Buf {
+            data: [0u8; 512],
+            len: 0,
+        };
+        core::fmt::write(&mut buf, format_args!("{cell:?}")).unwrap();
+        let rendered = core::str::from_utf8(&buf.data[..buf.len]).unwrap();
+
+        assert!(rendered.contains("version: 1"));
+        assert!(rendered.contains("cell_type: Transport"));
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains("171"));
+    }
+
+    #[test]
+    fn header_and_split_payload_match_wire_layout() {
+        let mut cell = Cell::new(VERSION_V1, CellType::Transport).unwrap();
+        cell.set_nonce(42);
+        assert_eq!(cell.header(), &cell.as_bytes()[..HEADER_SIZE]);
+
+        let (header, payload) = cell.split_payload_mut();
+        assert_eq!(header.len(), HEADER_SIZE);
+        assert_eq!(payload.len(), PAYLOAD_SIZE);
+        payload[0] = 0x5A;
+        assert_eq!(cell.payload()[0], 0x5A);
     }
 }

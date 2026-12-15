@@ -651,6 +651,11 @@ def run_bmc(cfg: Config, default_depth: int) -> BmcResult:
     step at a time. A variant with ``bmc_depth`` (payload-only padding needs 85
     steps) is searched at that depth, and shorter traces are excluded by
     padding_depth_lemma, because Z3 times out refuting them step by step.
+
+    ``padding_depth_lemma`` reasons about a simplified count of received and
+    sent cells, not the full step function. Skipping the depths below 85
+    therefore only affects the claim that 85 is the shortest trace; the
+    counterexample found at depth 85 is real either way.
     """
     depth = effective_depth(cfg, default_depth)
     start = cfg.bmc_depth if (cfg.bmc_depth and not cfg.expect_safe) else 0

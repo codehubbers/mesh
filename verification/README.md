@@ -62,6 +62,8 @@ If the counter charges `c` per sent cell (the wire carries 1200), the responder 
 
 The default search depth (6) is far too shallow for the real case, so `padding_unaccounted` carries its own depth (`bmc_depth = 85`) and is searched at that depth. Z3 cannot refute the shorter traces one step at a time (those queries time out past roughly 35 steps), so shorter traces are excluded in closed form instead: the report prints a lemma, checked by Z3, that no `(k, n)` with fewer steps satisfies the two conditions above. All other variants are still searched from depth 0, one step at a time.
 
+The lemma works on a simplified count of received and sent cells rather than the full step function. Skipping the depths below 85 therefore only affects the claim that 85 is the *shortest* trace; the counterexample found at depth 85 is real either way.
+
 ## Limits
 
 A pass covers only the stated assumptions. It is not a cryptographic proof, an implementation equivalence proof or a security certification.

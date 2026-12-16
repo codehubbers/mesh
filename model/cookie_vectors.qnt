@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // Deterministic scenarios over cookie.qnt (guarded, spec as written):
 //   - strict*/loose* tests: witnesses for each reading of issue #28

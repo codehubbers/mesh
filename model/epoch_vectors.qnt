@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // Deterministic scenarios over the guarded epoch model (spec as written):
 //   - vector<N>Test : the 7 required test vectors of WIRE_FORMAT.md L126-135

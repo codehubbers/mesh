@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Reproduce every result in model/README.md.
 #
 #   model/check.sh            run everything, write traces to model/traces/

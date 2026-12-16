@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // mesh: per-direction key-epoch / rekey state machine.
 //

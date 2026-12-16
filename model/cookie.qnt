@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // mesh suite 2: cookie gate, anti-amplification budget and bounded
 // reassembly for the multi-cell handshake.

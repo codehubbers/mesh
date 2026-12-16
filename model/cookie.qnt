@@ -57,6 +57,8 @@ module cookie {
   const EXPIRE: bool              // S2:84, 86 lifetime / expiry
   const COOKIE_BOUND: bool        // S2:102 cookie MAC covers the source endpoint
   const COOKIE_EXPIRY: bool       // S2:102 cookie carries an expiry
+  const ONLY_INIT_GETS_COOKIE: bool  // S2:93-94 only an initiation is answered with a cookie
+  const COUNT_HS: bool            // S2:96 handshake cells count
 
   // Sources. 0 and 1 are endpoints the attacker owns (it receives what is
   // sent to them). 2 is a victim whose address the attacker spoofs (the
@@ -163,11 +165,17 @@ module cookie {
 
   // Padding / dummy handshake cell (S2:98) or any other non-fragment cell.
   // Under the loose reading it also asks for an ack.
+  // Weakened (ONLY_INIT_GETS_COOKIE = false): the responder also answers a
+  // non-initiation cell from an unverified source with a cookie cell.
   action inPad(s: int): bool =
     val r0 = onRecv(src.get(s))
+    val extraCookie = not(ONLY_INIT_GETS_COOKIE) and not(r0.verified) and budgetOk(r0)
+    val r1 = if (extraCookie)
+               { ...onSend(r0, COUNT_COOKIE), cookieReplies: r0.cookieReplies + 1 }
+             else r0
     all {
       src.get(s).inits >= 1, r0.recv <= MAX_IN * CELL,
-      src' = src.set(s, { ...r0, acksPending: r0.acksPending + 1 }),
+      src' = src.set(s, { ...r1, acksPending: r1.acksPending + 1 }),
       unchangedExcept("inPad"),
     }
 
@@ -219,7 +227,7 @@ module cookie {
     all {
       r.hsSent < RESP_FLIGHT,
       r.verified or (not(STRICT) and budgetOk(r)),
-      val r1 = onSend(r, true)
+      val r1 = onSend(r, COUNT_HS)
       src' = src.set(s, { ...r1, hsState: true, hsSent: r.hsSent + 1,
                           hsUnverified: if (r.verified) r.hsUnverified
                                         else r.hsUnverified + 1 }),
@@ -385,7 +393,8 @@ module cookie_strict {
                 ALLOC_AFTER_COOKIE = true, COUNT_COOKIE = true, COUNT_ACK = true,
                 COUNT_RETRANS = true, CHECK_DECLARED = true, FRAG_CAP = true,
                 CONC_CAP = true, EXPIRE = true, COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 module cookie_loose {
   import cookie(CELL = 1200, FRAG = 1172, MAX_BYTES = 3 * 1172, MAX_FRAGS = 3,
@@ -395,7 +404,8 @@ module cookie_loose {
                 ALLOC_AFTER_COOKIE = true, COUNT_COOKIE = true, COUNT_ACK = true,
                 COUNT_RETRANS = true, CHECK_DECLARED = true, FRAG_CAP = true,
                 CONC_CAP = true, EXPIRE = true, COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // ---------------------------------------------------------------
@@ -417,7 +427,8 @@ module cookie_strict_perSource {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // ---------------------------------------------------------------
@@ -440,7 +451,8 @@ module cookie_w_allocBeforeCookie {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Retransmissions not charged. Target: invBudget.
@@ -458,7 +470,8 @@ module cookie_w_retransUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Acks not charged. Target: invBudget.
@@ -476,7 +489,8 @@ module cookie_w_ackUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Cookie replies not charged. Target: invBudget.
@@ -494,7 +508,46 @@ module cookie_w_cookieUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
+}
+
+// Handshake cells not charged. Target: invBudget.
+module cookie_w_hsUncounted {
+  import cookie(CELL = 1200, FRAG = 1172, MAX_BYTES = 3 * 1172, MAX_FRAGS = 3,
+                MAX_STATES = 2, LIFETIME = 3, COOKIE_LIFE = 2, RESP_FLIGHT = 3,
+                MAX_TIME = 10, MAX_IN = 8,
+                STRICT = false, PER_SOURCE_COOKIE = false,
+                ALLOC_AFTER_COOKIE = true,
+                COUNT_COOKIE = true,
+                COUNT_ACK = true,
+                COUNT_RETRANS = true,
+                CHECK_DECLARED = true,
+                FRAG_CAP = true,
+                CONC_CAP = true,
+                EXPIRE = true,
+                COOKIE_BOUND = true,
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = false).*
+}
+
+// A cookie cell also answers non-initiation cells (cf. PR #24 repeated_cookie_reply). Target: invStrictOneCookie; invBudget still holds.
+module cookie_w_cookieOnAnyCell {
+  import cookie(CELL = 1200, FRAG = 1172, MAX_BYTES = 3 * 1172, MAX_FRAGS = 3,
+                MAX_STATES = 2, LIFETIME = 3, COOKIE_LIFE = 2, RESP_FLIGHT = 3,
+                MAX_TIME = 10, MAX_IN = 8,
+                STRICT = true, PER_SOURCE_COOKIE = false,
+                ALLOC_AFTER_COOKIE = true,
+                COUNT_COOKIE = true,
+                COUNT_ACK = true,
+                COUNT_RETRANS = true,
+                CHECK_DECLARED = true,
+                FRAG_CAP = true,
+                CONC_CAP = true,
+                EXPIRE = true,
+                COOKIE_BOUND = true,
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = false, COUNT_HS = true).*
 }
 
 // Strict twin of cookie_w_retransUncounted.
@@ -512,7 +565,8 @@ module cookie_ws_retransUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Strict twin of cookie_w_ackUncounted.
@@ -530,7 +584,8 @@ module cookie_ws_ackUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Strict twin of cookie_w_cookieUncounted.
@@ -548,7 +603,8 @@ module cookie_ws_cookieUncounted {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Declared length not checked before allocation. Target: invReassemblyBounded.
@@ -566,7 +622,8 @@ module cookie_w_noDeclaredCheck {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // No fragment-count limit. Target: invReassemblyBounded.
@@ -584,7 +641,8 @@ module cookie_w_noFragCap {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // No concurrent-state limit. Target: invConcurrentBounded.
@@ -602,7 +660,8 @@ module cookie_w_noConcurrentCap {
                 CONC_CAP = false,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Incomplete states never expire. Target: invLifetime.
@@ -620,7 +679,8 @@ module cookie_w_noExpiry {
                 CONC_CAP = true,
                 EXPIRE = false,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Cookie MAC does not cover the source endpoint. Target: invVerifiedOnlyByReachability.
@@ -638,7 +698,8 @@ module cookie_w_cookieUnbound {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = false,
-                COOKIE_EXPIRY = true).*
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }
 
 // Cookie expiry not checked. Target: invVerifiedOnlyByReachability.
@@ -656,5 +717,6 @@ module cookie_w_expiredCookieOk {
                 CONC_CAP = true,
                 EXPIRE = true,
                 COOKIE_BOUND = true,
-                COOKIE_EXPIRY = false).*
+                COOKIE_EXPIRY = false,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).*
 }

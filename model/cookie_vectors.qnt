@@ -20,7 +20,8 @@ module cookie_vectors {
                 ALLOC_AFTER_COOKIE = true, COUNT_COOKIE = true, COUNT_ACK = true,
                 COUNT_RETRANS = true, CHECK_DECLARED = true, FRAG_CAP = true,
                 CONC_CAP = true, EXPIRE = true, COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).* from "./cookie"
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).* from "./cookie"
 
   pure def ck(s: int, t: int): Cookie = { src: s, issued: t, genuine: true }
 
@@ -129,7 +130,8 @@ module cookie_loose_vectors {
                 ALLOC_AFTER_COOKIE = true, COUNT_COOKIE = true, COUNT_ACK = true,
                 COUNT_RETRANS = true, CHECK_DECLARED = true, FRAG_CAP = true,
                 CONC_CAP = true, EXPIRE = true, COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).* from "./cookie"
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).* from "./cookie"
 
   // Loose witness: a handshake cell before the cookie needs one initiator
   // padding cell per responder cell (S2:98); without it the responder waits.
@@ -161,7 +163,8 @@ module cookie_persource_vectors {
                 ALLOC_AFTER_COOKIE = true, COUNT_COOKIE = true, COUNT_ACK = true,
                 COUNT_RETRANS = true, CHECK_DECLARED = true, FRAG_CAP = true,
                 CONC_CAP = true, EXPIRE = true, COOKIE_BOUND = true,
-                COOKIE_EXPIRY = true).* from "./cookie"
+                COOKIE_EXPIRY = true,
+                ONLY_INIT_GETS_COOKIE = true, COUNT_HS = true).* from "./cookie"
 
   // Finding C2: the single cookie reply is lost; the honest initiator
   // retransmits its initiation (WF:53) and is refused forever (or until the

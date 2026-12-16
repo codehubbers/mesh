@@ -29,3 +29,7 @@ The exact payload encoding and the starting values of both parameters are not de
 - **Strict stop-and-wait is slow across continents.** Assuming a window of one cell in flight, each round trip carries at most about 1150 bytes of data: the 1172-byte sealed payload minus the 16-byte tag, the 2-byte length and the reliability fields. At a 200 ms round trip that is at most about 5.8 KB/s (roughly 46 kbit/s) before any loss. GOALS.md does not promise more than a few Mbps, but this is far below that. Making the in-flight window a versioned parameter lets wire version 1 start at a small window larger than 1 if measurements show stop-and-wait is too slow for the success test.
 - Acknowledgements consume nonces, so they count toward the 2^16-message rekey trigger like any other transport cell. They also tell the sender which epoch the peer has accepted, which a fix for epoch drift could use (see the open questions in WIRE_FORMAT.md).
 - Without congestion control, a fixed rate limit set too high can overload slow links. That is acceptable only because v0 targets small communities and a few Mbps, and the limit can be changed per version.
+
+---
+
+This document is licensed under [CC BY 4.0](../../LICENSE.docs).

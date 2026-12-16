@@ -25,3 +25,7 @@ Initiator padding stays, but as a property of every handshake flight after verif
 - A multi-cell handshake costs one extra round trip for the cookie exchange before any post-quantum material flows.
 - SUITE_2.md steps 2 and 4, the padding paragraph and the summary paragraph were reworded to match. The responder's per-source `bytes_received` tracking now applies during the handshake after verification, not to unverified sources.
 - THREAT_MODEL.md says nodes stay silent to unauthenticated packets, while any source that sends an initiation gets a cookie reply. That tension predates this decision; it is now listed in the THREAT_MODEL.md open questions.
+
+---
+
+This document is licensed under [CC BY 4.0](../../LICENSE.docs).

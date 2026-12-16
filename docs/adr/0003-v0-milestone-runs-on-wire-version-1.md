@@ -27,3 +27,7 @@ v0 nodes are prototypes for testing the network. GOALS.md already warns that its
 - The v0 success test does not exercise the multi-cell handshake. Wire version 2 needs its own end-to-end test before any public release, and the GOALS.md success criteria have to be repeated on it.
 - Anything that is recorded during v0 tests is protected by classical cryptography only. That is acceptable because v0 carries test traffic, and it is the reason v0 must not be advertised for real use.
 - Code written for wire version 1 must keep the version byte as the only switch, so that adding version 2 does not add negotiation or a silent fallback. SUITE_2.md already forbids falling back from version 2 to version 1.
+
+---
+
+This document is licensed under [CC BY 4.0](../../LICENSE.docs).

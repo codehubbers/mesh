@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Runs `vectors/cells.json` against the real `mesh-wire` codec.
 
 mod common;

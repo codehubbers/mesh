@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Runs `vectors/rekey.json` against a minimal reference epoch state machine.
 //!
 //! The state machine below exists only to prove that the vectors are

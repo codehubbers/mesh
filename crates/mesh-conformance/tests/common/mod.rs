@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Helpers shared by the vector checks: file loading, hex, nonce strings and
 //! `spec_ref` validation.
 

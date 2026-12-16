@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Test-only crate that checks the language-neutral conformance vectors in
 //! `vectors/` against this repository's code.
 //!

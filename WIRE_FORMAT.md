@@ -32,7 +32,7 @@ This document is deliberately small. It says what a cell looks like on the wire,
 
 Noise transport messages number themselves with an implicit counter: sender and receiver each keep a 64-bit counter in memory. That works on a reliable ordered stream. UDP is neither, so one lost or reordered cell would desynchronize the counters and every later cell would fail to decrypt. The counter therefore goes on the wire, the way WireGuard does it, with a sliding replay window on the receive side. Old cells that fall outside the window are dropped before decryption, which is also our replay protection.
 
-The counter doubles as the sequence number for the data reliability scheme in option (b) below, which also means the 2-byte reserved field does not have to carry that job.
+Acknowledgements in the data reliability scheme below name the nonce of the cell they acknowledge. A retransmission is a new cell with a fresh nonce, so duplicate detection uses a data sequence number inside the sealed payload. Neither job needs the 2-byte reserved field.
 
 ## Types on the outside, semantics on the inside
 
@@ -50,21 +50,22 @@ Retransmit backoff is randomized within a window, because fixed retry intervals 
 
 XX for peers you have not talked to, IK once the key is cached (petname resolution hands you the key anyway). The first IK payload stays empty in v0: it is only protected by `es` and `ss`, so it is not forward secret, and 0-RTT is an optimization for traffic we do not have yet. If we want it later, it comes with a preshared key or a resumption scheme, and its own row in the threat model.
 
-UDP is unreliable, so the handshake layer carries its own minimal reliability: stop and wait, exponential backoff with jitter, give up after N tries and report unreachable. Handshake cells are the only cells that ever get transport level retransmission.
+UDP is unreliable, so the handshake layer carries its own minimal reliability: stop and wait, exponential backoff with jitter, give up after N tries and report unreachable. Handshake cells are the only cells this layer retransmits as they are. Data cells are recovered by the [data reliability](#data-reliability) scheme, which sends each retransmission as a new cell with a fresh nonce.
 
 ## Sessions
 
 Each session has a random 16-byte session id, chosen by the initiator, carried in the routing context so the receiver can demultiplex. The session id is stable across rekeys within a session, and rotates at every re-handshake, so it can link traffic for one session lifetime and never beyond.
 
-## Data reliability: open decision
+## Data reliability
 
-Who owns loss recovery for data cells is deliberately left open. The three candidates from the thread:
+Decided in [ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md): v0 uses a minimal acknowledgement scheme, option (b) of the three candidates from the thread.
 
-- (a) v0 is unreliable and pushes reliability to whatever runs on top. Honest, annoying.
-- (b) Minimal ack scheme: sequence numbers come from the on-wire nonce counter, stop and wait, no congestion control beyond a fixed rate limit. The cheapest thing that makes two laptops sharing files not miserable.
-- (c) Full reliability plus congestion control. QUIC territory, and we said later.
+- Acknowledgements travel inside the sealed payload of ordinary transport cells and name the nonce of the cell they acknowledge.
+- A retransmitted data cell gets a fresh nonce: reusing a nonce would reuse an AEAD nonce, and the replay window would drop it. The sealed payload therefore carries a data sequence number for duplicate detection.
+- The sender paces data with a fixed rate limit and no congestion control.
+- The rate limit and the number of unacknowledged data cells in flight are versioned parameters, so full reliability with congestion control (option (c), QUIC territory) can replace this scheme in a later version.
 
-Leaning (b), with the rate limit as a versioned parameter so (c) can replace it later. This is the main thing to settle before the first implementation.
+The payload encoding and the starting parameter values are still open (see below).
 
 ## Relay cells
 
@@ -136,7 +137,7 @@ Any implementation must cover at minimum:
 
 ## Open questions
 
-- Data reliability: option (a), (b) or (c) above
+- Data reliability details ([ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md)): acknowledgement and data sequence number encoding inside the sealed payload, and starting values for the rate limit and the in-flight window
 - What exactly goes in the 4-byte relay hint
 
 ---

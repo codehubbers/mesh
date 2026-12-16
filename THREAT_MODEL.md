@@ -33,7 +33,7 @@ Everything below rests on these. If one breaks, the guarantees that depend on it
 | Content of your traffic (confidentiality and integrity) | A1, A2, A3, A4 | Nothing at this layer, if the assumptions hold | Noise handshake (IK when you know the peer's key, XX when you don't), ChaCha20-Poly1305, a single fixed cipher suite with no negotiation | v0 |
 | Who you're talking to really is them | A1, A2, A3 | Losing your key means losing your identity; there's no recovery | Identity = public key. Names map to keys through signed records | v0 |
 | Past sessions after your long-term key is stolen | A6 | Impersonation from the moment the key is stolen | Ephemeral DH in every handshake (IK and XX). The first IK payload is kept empty, because it's only encrypted to the responder's static key and isn't forward secret | v0 |
-| Earlier traffic in a session after its live keys leak | A6 (device state: memory dump, live process) | Traffic after the leak, until the next re-handshake | `Rekey()` on a timer and a message count, both sides in lockstep, plus a full re-handshake with new ephemerals on a fixed cadence. All of these are versioned parameters | v0 |
+| Earlier traffic in a session after its live keys leak | A6 (device state: memory dump, live process) | Traffic after the leak, until the next re-handshake | `Rekey()` on a timer and a message count, driven independently by each sender per direction (see [Rekey and key epochs](WIRE_FORMAT.md#rekey-and-key-epochs)), plus a full re-handshake with new ephemerals on a fixed cadence. All of these are versioned parameters | v0 |
 | Packet length | A1, A2, A3 | Timing and total volume | Fixed-size cells. The cell size is a versioned protocol parameter, not a hardcoded constant | v0 (padding only) |
 | Being probed or scanned | A1, A2 | Traffic fingerprinting can still reveal that a host runs mesh | Nodes stay silent to unauthenticated packets | v0 |
 | Names pointing to the right key | A3, A4 | There is no global, human-readable namespace in v0 | Petnames (your own address book), using GNS-style signed name→key records so a real naming layer can come later without a flag day | v0 |
@@ -48,7 +48,7 @@ Everything below rests on these. If one breaks, the guarantees that depend on it
 
 - **No 0-RTT data in v0.** IK lets the initiator send data in the first message, but that payload is only protected by the responder's static key (`es` + `ss`), so it isn't forward secret if that key leaks later. Keeping it empty costs one round trip we haven't measured yet. If we want 0-RTT later, it should come with a preshared key or a resumption scheme, and its own row in this table.
 - **`Rekey()` only protects the past.** It's a one-way hash of the current key with no fresh DH, so it limits how much *earlier* traffic falls with a leaked key and does nothing for traffic *after* the leak. The periodic re-handshake covers that.
-- **Rekey has to happen in lockstep.** Both sides must rekey at the same point, and the spec must define what happens when they drift apart after packet loss. Otherwise each side ends up encrypting with a different key. A message count alone drifts on lossy relay paths, so the rekey window needs careful specification.
+- **Rekey does not need lockstep.** Each direction rekeys on its own sender's schedule. The key epoch is carried in the upper 48 bits of the on-wire nonce, so the receiver learns about a new epoch from the first authenticated cell of that epoch, and ordinary loss and reordering do not leave the two sides on different keys. Long one-way loss can still leave a sender two epochs ahead until the next re-handshake; that case is an [open question in WIRE_FORMAT.md](WIRE_FORMAT.md#open-questions). Forward jumps are capped at one epoch, and the previous key is kept for a short, fixed grace period to absorb reordering. The full rules and their required test vectors are in [Rekey and key epochs](WIRE_FORMAT.md#rekey-and-key-epochs).
 - **Starting values:** rekey every 2 minutes or 2^16 messages, and re-handshake every hour. Like the cell size, these are versioned protocol parameters, not constants, so measurements can change them.
 - **The re-handshake does more than security.** It bounds how long a session lives, which matters for small devices with little memory. It's also where new algorithms, such as a hybrid post-quantum handshake, can come in later without touching identities or naming.
 
@@ -64,14 +64,18 @@ These are as binding as the promises above. We'd rather say "no" clearly than pr
 
 ## Open questions
 
-- Exact cell size. It's versioned, but we still need a first number ([#4](https://github.com/codehubbers/mesh/discussions/4)).
 - QUIC or our own framing over UDP, and how a Noise handshake fits with it ([#5](https://github.com/codehubbers/mesh/discussions/5)).
 - How bootstrap works without a hardcoded list that someone controls, for example signed bootstrap lists you import from someone you trust ([#3](https://github.com/codehubbers/mesh/discussions/3)).
 - How sticky guards behave while the network is still small and a few people run most nodes.
 - Key backup and rotation that regular people will actually use, since a lost key is a lost identity.
-- How rekey recovers when the two sides drift apart after packet loss, and how the rekey window is specified ([#4](https://github.com/codehubbers/mesh/discussions/4)).
+- How a node stays silent to unauthenticated packets while still answering a handshake initiation with a cookie ([SUITE_2.md](SUITE_2.md#cookie-and-amplification-budget)). The cookie reply tells a scanner that the host runs mesh.
 - Whether the hourly re-handshake survives relay paths, where every extra round trip is another chance to drop.
 - Post-quantum: when to move to a hybrid handshake, and which one. The periodic re-handshake is where it would slot in.
+
+### Resolved since the first draft
+
+- Exact cell size: 1200 bytes in wire version 1 ([Version 1 parameter set](WIRE_FORMAT.md#version-1-parameter-set)). It stays a versioned parameter.
+- How rekey recovers when the two sides drift apart after packet loss: per-direction implicit key epochs carried in the nonce ([Rekey and key epochs](WIRE_FORMAT.md#rekey-and-key-epochs)).
 
 ---
 

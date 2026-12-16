@@ -44,7 +44,7 @@
       "role": "sender",
       "required_case": 1,
       "comment": "Sender two messages before the 2^16 boundary of epoch 3. Sending sequence 0xFFFF triggers Rekey() unconditionally (peer_live is false, the count trigger has no liveness hold) and the next cell is nonce (3 + 1) << 16.",
-      "spec_ref": "WIRE-105, WIRE-106, WIRE-108",
+      "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
       "flags": [],
       "initial_state": {
         "current_epoch": 3,
@@ -106,7 +106,7 @@
       "role": "receiver",
       "required_case": 1,
       "comment": "Receiver sees the same three cells. The first authenticated epoch-4 cell commits the transition (wire-driven, no local clock); epoch 3 is kept as prev for the grace cap.",
-      "spec_ref": "WIRE-105, WIRE-106, WIRE-108",
+      "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
       "flags": [],
       "initial_state": {
         "current_epoch": 3

@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{assert_spec_ref_exists, parse_nonce, read_repo_file, unhex};
+use common::{assert_spec_ref, parse_nonce, read_repo_file, unhex};
 use mesh_wire::{CELL_SIZE, Cell, CellType, HEADER_SIZE, PAYLOAD_SIZE, ParseError, VERSION_V1};
 use serde::Deserialize;
 
@@ -276,7 +276,7 @@ fn every_vector_is_well_formed() {
         }) = test;
         assert!(ids.insert(id.clone()), "duplicate id {id}");
         assert!(!comment.is_empty(), "{id}: empty comment");
-        assert_spec_ref_exists(id, spec_ref, &spec_text);
+        assert_spec_ref(id, spec_ref, &spec_text);
         for flag in flags {
             assert!(
                 file.notes.contains_key(flag),

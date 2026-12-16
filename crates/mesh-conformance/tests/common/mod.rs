@@ -42,29 +42,27 @@ pub fn parse_nonce(text: &str) -> u64 {
     u64::from_str_radix(digits, 16).unwrap()
 }
 
-/// GitHub-style anchor for a markdown heading.
-fn slug(heading: &str) -> String {
-    heading
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_')
-        .map(|c| if c == ' ' { '-' } else { c })
-        .collect()
-}
-
-/// Asserts that `spec_ref` is `WIRE_FORMAT.md#<anchor>` and that the anchor
-/// names a real heading of WIRE_FORMAT.md.
-pub fn assert_spec_ref_exists(id: &str, spec_ref: &str, spec_text: &str) {
-    let anchor = spec_ref
-        .strip_prefix("WIRE_FORMAT.md#")
-        .unwrap_or_else(|| panic!("{id}: spec_ref {spec_ref:?} must start with WIRE_FORMAT.md#"));
-    let found = spec_text
-        .lines()
-        .filter(|line| line.starts_with('#'))
-        .any(|line| slug(line.trim_start_matches('#')) == anchor);
-    assert!(
-        found,
-        "{id}: spec_ref {spec_ref:?} does not match any heading in WIRE_FORMAT.md"
-    );
+/// Asserts that `spec_ref` is a comma-separated list of WIRE_FORMAT.md
+/// requirement IDs (`"WIRE-105, WIRE-106"`).
+///
+/// Once WIRE_FORMAT.md carries `[WIRE-NNN]` tags, every listed ID must also
+/// name a tagged requirement there. Before the tagged spec lands, only the
+/// format is checked.
+pub fn assert_spec_ref(id: &str, spec_ref: &str, spec_text: &str) {
+    let spec_is_tagged = spec_text.contains("[WIRE-");
+    for requirement in spec_ref.split(", ") {
+        let digits = requirement.strip_prefix("WIRE-").unwrap_or_else(|| {
+            panic!("{id}: spec_ref {spec_ref:?} must list IDs like \"WIRE-105, WIRE-106\"")
+        });
+        assert!(
+            digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit()),
+            "{id}: malformed requirement ID {requirement:?}"
+        );
+        if spec_is_tagged {
+            assert!(
+                spec_text.contains(&format!("[{requirement}]")),
+                "{id}: {requirement} is not a requirement ID in WIRE_FORMAT.md"
+            );
+        }
+    }
 }

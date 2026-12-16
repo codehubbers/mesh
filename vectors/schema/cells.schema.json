@@ -64,9 +64,9 @@
     },
     "byte": { "type": "integer", "minimum": 0, "maximum": 255 },
     "spec_ref": {
-      "description": "WIRE_FORMAT.md section heading anchor (GitHub slug). Will later be replaced by REQ- identifiers.",
+      "description": "Comma-separated WIRE_FORMAT.md requirement IDs this vector checks, e.g. \"WIRE-020, WIRE-024\".",
       "type": "string",
-      "pattern": "^WIRE_FORMAT\\.md#[a-z0-9_-]+$"
+      "pattern": "^WIRE-[0-9]{3}(, WIRE-[0-9]{3})*$"
     },
     "error_kind": { "enum": ["invalid_length", "unknown_version", "unknown_cell_type"] },
     "error": {

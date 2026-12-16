@@ -25,6 +25,9 @@ WF:108 makes the count trigger unconditional. WF:109 holds only the timer trigge
   5. Random simulation finds the same state: `traces/finding_epoch_strand_random.itf.json`.
 - **Scale:** one epoch is 2^16 × 1200 B ≈ 78.6 MB. That is 0.63 s at 1 Gbit/s and 6.3 s at 100 Mbit/s. A short outage during a bulk transfer loses a whole epoch, and vector 6 only covers a burst that crosses one boundary.
 - The two triggers can also combine. During one outage the timer moves E to E+1 (liveness was seen in E), then the count trigger moves E+1 to E+2. "Bounds timer-driven drift to at most +1 epoch ... while keeping the +1 receiver cap intact" (WF:109) is true for the timer alone, not for the sender as a whole.
+- How likely this is depends on the open reliability decision (WF:59-67):
+  - Under option (a), or with keepalives or dummy cells, a sender keeps spending sequence numbers into a dead path at full rate.
+  - Under option (b), stop-and-wait, the sender stalls on the first unacknowledged cell and spends the epoch much more slowly. It still does so eventually, through retransmissions of handshake cells only (WF:53), so data cells are not retransmitted.
 
 ### F2. Vector 7 resume race: the hold releases straight into a second jump (high)
 
@@ -55,16 +58,22 @@ WF:109 uses "received at least one authenticated cell from the peer". That prove
 - `invTimerDrift` still holds here, because drift is measured since the last peer cell. The stated property holds; it just does not protect the receiver cap.
 - Asymmetric failures are common with NAT rebinding, one-way firewall state and relay paths. THREAT_MODEL.md L73 already flags relay paths as fragile.
 
-**Proposed fix for F1 to F3 (modelled).** Echo the receive epoch:
+**Proposed fix for F1 to F3 (modelled, partial).** Echo the receive epoch:
 
 - Each reverse-direction cell carries, inside the sealed payload, the highest epoch the peer has authenticated on this direction.
 - The sender advances, by timer *or* count, only when the echoed epoch equals its current epoch. The sender is then never more than +1 ahead of what the receiver has confirmed.
-- **Cost:** when the count trigger fires without an echo, the sender must stop sending on that direction, or re-handshake, instead of rekeying. A one-way direction (WF:110) would need dummy cells or a re-handshake to progress.
 
 | Check | Result |
 | --- | --- |
-| `epoch_fix_echo` | `propNoStrand` holds together with all guarded invariants. See README for sample counts. |
-| `traces/test_fixF2ResumeRaceTest.itf.json` | The F2 scenario recovers. |
+| `epoch_fix_echo` | `propNoStrand` holds together with all guarded invariants (see README for sample counts) |
+| `traces/test_fixF2ResumeRaceTest.itf.json` | The F2 scenario recovers |
+| F3 | Resolved for the timer: it waits for the echo, which a black-holed forward path never produces, so the sender stays at E+1. If traffic continues, the sender then uses up E+1 and ends in the F1 stall below |
+
+**The fix does not resolve F1. It turns the silent strand into a detectable stall.** When every cell of E+1 is lost and E+1's sequence space is used up, the sender may neither send (`seq == M`) nor rekey (no echo). The direction is dead until a re-handshake, exactly as before, but now the sender *knows* it is stuck.
+
+- Evidence: `traces/test_fixF1BecomesStallTest.itf.json`, and `propNoDeadStall` violated on `epoch_fix_echo` (`traces/finding_fix_echo_stall.itf.json`). On the spec model the property holds trivially.
+- A complete fix must therefore also say: a sender stalled at `seq == 0xFFFF` without an echo starts an immediate re-handshake instead of waiting for the hourly one.
+- A one-way direction (WF:110) never receives an echo. It would need dummy cells, or a re-handshake, to progress.
 
 ### F4. The next_key rate limit becomes an availability lever (medium/high)
 
@@ -147,7 +156,7 @@ S2:94 does not say whether the limit is per initiation or per source.
 
 S2:102 makes the cookie stateless. S2:98 has the responder track `bytes_received` "per unverified source". That is per-source state created before reachability is proven. A spoofed flood creates entries without bound, and S2:84's caps cover only reassembly state.
 
-- **Trace:** `traces/test_findingC3PerSourceStateTest.itf.json`, `traces/finding_cookie_unverified_state.itf.json`.
+- **Trace:** `traces/test_findingC3PerSourceStateTest.itf.json`, `traces/finding_cookie_unverified_state.itf.json`. This is a text-level finding (S2:98 against S2:102). The model tracks `recv` per source because S2:98 says to, so the traces only illustrate the conflict; they do not discover it.
 - Under the strict reading the counter is unnecessary. One received initiation cell produces at most one cookie cell, and nothing else is sent before verification, so the budget holds by construction.
   - The twins `cookie_ws_cookieUncounted`, `cookie_ws_ackUncounted` and `cookie_ws_retransUncounted` remove each piece of accounting, and `invBudget` still holds.
   - Under the loose reading the same three weakenings each break `invBudget` within 4 to 6 steps.
@@ -185,7 +194,7 @@ WF:43 says unconditionally that "a responder never sends more bytes than it rece
 | P1 cookie gate | `invNoAllocBeforeCookie` | Yes, under both readings, with several sources and time. |
 | P2 amplification | `invBudget` | Yes, under both readings. Under strict the accounting is not load-bearing (C3). |
 | P3 allocation bound | `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime` | Yes. This model adds the fragment count, concurrent states, lifetime and expiry, which PR #24 left out. |
-| P4 one cookie reply | `invStrictOneCookie` (per initiation) | The scope differs. The per-source reading of P4 gives a liveness counterexample (C2). |
+| P4 one cookie reply | `invStrictOneCookie` (per initiation) | The scope differs. The per-source reading of P4 gives a liveness counterexample (C2). Agrees that the budget alone does not enforce this property: `cookie_w_cookieOnAnyCell` breaks it while `invBudget` still holds, as PR #24's `repeated_cookie_reply` shows. |
 | P5 no handshake before cookie | `invNoHsBeforeCookie` | Yes. It holds under strict and fails under loose, as PR #24 says. |
 
 PR #24's `padding_unaccounted` variant (charging payload size instead of cell size) is not repeated here: every send in this model costs `CELL`. PR #24 proves its properties by induction. This model only samples (see Limits in README.md), but it covers time, several sources and cookie validity, which the Z3 model leaves out.

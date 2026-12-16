@@ -13,7 +13,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md).
 | --- | --- |
 | `epoch.qnt` | Epoch/rekey model and its instances (guarded, 9 weakened, 1 proposed fix) |
 | `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios |
-| `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 13 weakened) |
+| `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 12 weakened and 3 strict twins) |
 | `cookie_vectors.qnt` | Deterministic runs: both readings, stale/rebound/forged cookies, limits, finding scenarios |
 | `check.sh` | Reproduces every result below and exits non-zero on any unexpected outcome |
 | `traces/` | ITF traces: every counterexample and every deterministic scenario |
@@ -43,6 +43,15 @@ npx @informalsystems/quint@0.35.0 test --main=epoch_vectors --backend=rust \
 ```
 
 For a violation, `check.sh` tries `--max-steps` = 4, 6, 8, 10, 12, 15, 20, 25, 30, 40 and keeps the first depth that fails. The saved counterexamples are therefore short, but random search does not guarantee they are minimal.
+
+### Sources
+
+The Quint syntax and CLI flags used here were checked against the official documentation. The pages were fetched from the `quint-co/quint` main branch and confirmed against 0.35.0 by running them:
+
+- language manual: <https://github.com/quint-co/quint/blob/main/docs/content/docs/lang.md>, covering instances with `import M(C = v).*`, the `invariant` and `observation` qualifiers, `.then`, `.expect`, `.fail`, `reps`, and the `{ ...r, f: e }` record update;
+- CLI manual: <https://github.com/quint-co/quint/blob/main/docs/content/docs/quint.md>, covering `run --invariants`, `--observation`, `--out-itf`, `--seed` and `--backend`, and `test --out-itf`.
+
+`.fail()` was not used in the end. In 0.35.0 a `.then(A.fail())` step leaves the next state unassigned, so held timers are asserted through the `timerGuard` and `countGuard` predicates instead.
 
 ### Versions
 
@@ -148,6 +157,7 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 | Property | Guarded model | Echo-hold fix (`epoch_fix_echo`) |
 | --- | --- | --- |
 | `propNoStrand` | **violated**, steps ≤ 12 (FINDINGS F1-F3) | holds |
+| `propNoDeadStall` | holds (trivially) | **violated**, steps ≤ 12: the fix turns the F1 strand into a stall (FINDINGS, proposed fix) |
 | `propNoGenuineRateLimitDrop` | **violated**, steps ≤ 8 (F4) | |
 | `propNoEarlyPrevEviction` | **violated**, steps ≤ 15 (F5) | |
 
@@ -163,7 +173,7 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 - `vector7OutageRecoveryTest`: after a multi-interval outage, the receiver reaches E+1 on the first E+1 cell.
 - `vector6BurstLossTest`: recovery after a burst across the epoch boundary.
 
-**Required vectors.** `vector1` to `vector7` in `epoch_vectors.qnt` encode WF:129-135 one by one, using the guarded parameters. All pass: 13 epoch scenarios, 1 fix scenario and 12 cookie scenarios, 26 in total.
+**Required vectors.** `vector1` to `vector7` in `epoch_vectors.qnt` encode WF:129-135 one by one, using the guarded parameters. All pass: 13 epoch scenarios, 2 fix scenarios and 12 cookie scenarios, 27 in total.
 
 ### Cookie model
 
@@ -173,6 +183,7 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 | `invBudget`: until verified, bytes on the wire ≤ bytes received; cookie replies, acks, retransmissions and handshake cells all count | S2:96, WF:43 | holds | holds | `cookie_w_retransUncounted` (loose) | yes, steps ≤ 6 |
 | (same) | | | | `cookie_w_ackUncounted` (loose) | yes, steps ≤ 4 |
 | (same) | | | | `cookie_w_cookieUncounted` (loose) | yes, steps ≤ 4 |
+| (same) | | | | `cookie_w_hsUncounted` (loose) | yes, steps ≤ 4 |
 | (same) | | | | `cookie_ws_*` strict twins of the three above | **no**: under strict the budget holds by construction (FINDINGS C3) |
 | `invReassemblyBounded`: per-state bytes and fragment count | S2:84-85 | holds | holds | `cookie_w_noDeclaredCheck` | yes, steps ≤ 4 |
 | (same) | | | | `cookie_w_noFragCap` | yes, steps ≤ 12 |
@@ -180,7 +191,7 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 | `invLifetime`: incomplete states expire | S2:84, 86 | holds | holds | `cookie_w_noExpiry` | yes, steps ≤ 15 |
 | `invVerifiedOnlyByReachability`: verified only by a genuine, unexpired cookie issued to that endpoint | S2:102 | holds | holds | `cookie_w_cookieUnbound` | yes, steps ≤ 4 |
 | (same) | | | | `cookie_w_expiredCookieOk` | yes, steps ≤ 6 |
-| `invStrictOneCookie`: at most one cookie cell per initiation | S2:94 | holds | holds | | |
+| `invStrictOneCookie`: at most one cookie cell per initiation | S2:94 | holds | holds | `cookie_w_cookieOnAnyCell`: non-initiation cells are also answered with a cookie | yes, steps ≤ 4; `invBudget` still holds, so the budget alone does not enforce S2:94 (agrees with PR #24) |
 | `invNoHsBeforeCookie`: no handshake cell before the cookie (strict reading) | S2:95 | holds | **violated** (by design) | | |
 | `invNoHsStateBeforeCookie` | (FINDINGS C1) | holds | **violated** | | |
 | `invNoPerSourceStateBeforeCookie` | (FINDINGS C3) | **violated** (S2:98 tracking) | | | |
@@ -204,20 +215,29 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 
 ### Deeper runs
 
-The guarded models were also run with `--max-samples=100000 --max-steps=60` and seeds 1, 2 and 3:
+The guarded models were also run with `--max-samples=100000 --max-steps=60`:
 
-| Instance | Invariants | Seeds 1, 2, 3 |
-| --- | --- | --- |
-| `epoch_guarded` | all `inv*` of the epoch model | DEEP_EPOCH |
-| `epoch_fix_echo` | `propNoStrand` + all `inv*` | DEEP_FIX |
-| `cookie_strict` | all `inv*` of the cookie model except `invNoPerSourceStateBeforeCookie` (see C3), plus `propNoCookieStall` | DEEP_STRICT |
-| `cookie_loose` | `invNoAllocBeforeCookie`, `invBudget`, `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime`, `invVerifiedOnlyByReachability`, `invStrictOneCookie` | DEEP_LOOSE |
+- one run with `--seed=1`;
+- two runs without `--seed`, so each explores a different random sequence. The table gives the seed Quint printed for each unseeded run; pass it with `--seed` and `--backend=rust` to reproduce that run.
+
+That is 300 000 sampled traces of up to 60 steps per instance, with no violation in any of them.
+
+| Instance | Invariants | `--seed=1` | Unseeded run 1 | Unseeded run 2 |
+| --- | --- | --- | --- | --- |
+| `epoch_guarded` | all `inv*` of the epoch model | no violation | no violation (`0x7bc645e9a37b9f82`) | no violation (`0x1061cf4a940d5155`) |
+| `epoch_fix_echo` | `propNoStrand` + all `inv*` | no violation | no violation (`0x86794a0634d13290`) | no violation (`0x389d1fc4accca5`) |
+| `cookie_strict` | the cookie `inv*` except `invNoPerSourceStateBeforeCookie` (C3), plus `invNoHsStateBeforeCookie` and `propNoCookieStall` | no violation (\*) | no violation (\*) (`0xfa9e2debca7be976`) | no violation (\*) (`0xdc4259d1bfe37ad8`) |
+| `cookie_loose` | `invNoAllocBeforeCookie`, `invBudget`, `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime`, `invVerifiedOnlyByReachability`, `invStrictOneCookie` | no violation | no violation (`0x7b377443eba3ce84`) | no violation (`0xb8e8933d88ea5364`) |
+
+(\*) Under strict, Quint warns that `obsLooseHsBeforeCookie` was never reached. That is expected: the observation is only reachable under the loose reading.
 
 ## Traces
 
 `traces/<instance>.itf.json` is the counterexample for a weakened instance. `traces/finding_*.itf.json` comes from a random run of a spec-level property on the guarded model. `traces/test_<name>.itf.json` is one deterministic scenario: a required vector, a witness, or a finding.
 
 Variable names in the ITF files carry the module path, for example `epoch_guarded::epoch::rx`.
+
+The traces are reproducible. Two runs with the same flags produce identical `states`; only the `#meta` timestamp differs. This was checked on `epoch_w_noOldWindow` with the default 12 rust threads and with `--n-threads=1`.
 
 To read a trace:
 
@@ -231,6 +251,7 @@ To read a trace:
 ## Limits
 
 - **Random simulation is not exhaustive.** A guarded "holds" means no violation was found in the sampled traces, up to the step bound, for these parameters. It is not a proof. `quint verify` (Apalache) would give bounded proofs but needs Java, which was not available. PR #24's Z3 model proves its narrower property set by induction.
+- **`--seed` did not vary the exploration (Quint 0.35.0).** The `--seed` values tried (1, 2, 7 and 0x2a) gave identical traces on both backends. Seeded runs are therefore reproducible but explore one fixed sequence. For coverage, the deeper runs add unseeded runs, which do differ from each other.
 - **No liveness checking.** Liveness is shown only as reachability, through witnesses and deterministic runs. "Eventually recovers" is not proved; F1 to F3 show it is false for the spec as written.
 - **No cryptography.** This is not a cryptographic proof. AEAD, key derivation and cookie MACs are idealised as label checks. Nonce reuse, key-usage limits, timing and side channels are out of scope.
 - **Small parameters.** The model uses small values (see Abstractions). Wraparound of the 48-bit epoch and 64-bit nonce, and overflow in general, are not modelled.

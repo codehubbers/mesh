@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 """Tests for handshake_model.py: the protected model is proved, weakened ones fail."""
 
 import dataclasses

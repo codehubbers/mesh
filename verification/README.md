@@ -2,7 +2,7 @@
 
 Executable models for the handshake invariants in [issue #20](https://github.com/codehubbers/mesh/issues/20). They check the cookie gate, the responder's byte accounting and the reassembly allocation bound **together** in one transition system, and they need only stock Z3 (`z3-solver` from PyPI). No proprietary or evaluation-only tooling.
 
-Licensed under the repository's [MIT license](../LICENSE).
+Code is licensed under [Apache License 2.0](../LICENSE); documentation under [CC BY 4.0](../LICENSE.docs).
 
 ## Run it
 

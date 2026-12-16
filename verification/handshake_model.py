@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 """Z3 model of the mesh handshake: cookie gating, byte accounting, bounded allocation.
 
 Tracks issue #20 and the "Cookie and amplification budget" and "Fragmentation

@@ -72,3 +72,7 @@ These are as binding as the promises above. We'd rather say "no" clearly than pr
 - How rekey recovers when the two sides drift apart after packet loss, and how the rekey window is specified ([#4](https://github.com/codehubbers/mesh/discussions/4)).
 - Whether the hourly re-handshake survives relay paths, where every extra round trip is another chance to drop.
 - Post-quantum: when to move to a hybrid handshake, and which one. The periodic re-handshake is where it would slot in.
+
+---
+
+This document is licensed under [CC BY 4.0](LICENSE.docs).

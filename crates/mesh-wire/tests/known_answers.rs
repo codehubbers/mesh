@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Known-answer tests for the cell codec.
 //!
 //! The vectors in this file are stable byte-level examples. Other

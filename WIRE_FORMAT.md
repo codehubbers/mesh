@@ -138,3 +138,7 @@ Any implementation must cover at minimum:
 
 - Data reliability: option (a), (b) or (c) above
 - What exactly goes in the 4-byte relay hint
+
+---
+
+This document is licensed under [CC BY 4.0](LICENSE.docs).

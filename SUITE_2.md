@@ -175,3 +175,7 @@ Machine-checkable cookie, allocation, and resource-invariant models are tracked 
 - [NVD: CVE-2026-10097, wolfSSL ML-KEM comparison on AVX2](https://nvd.nist.gov/vuln/detail/CVE-2026-10097)
 - [NVD: CVE-2026-24785, Clatter Noise PSK validity enforcement](https://nvd.nist.gov/vuln/detail/CVE-2026-24785)
 - [mesh discussion #18](https://github.com/codehubbers/mesh/discussions/18)
+
+---
+
+This document is licensed under [CC BY 4.0](LICENSE.docs).

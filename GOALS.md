@@ -45,3 +45,7 @@ Two nodes on different continents, both behind home NAT, with a third participan
 4. They do all of this from a spec someone else could reimplement from.
 
 And the measurable part: two people who never touched the codebase bring nodes up in under 30 minutes using only the docs, from a cold start that runs zero project-operated nodes. If the setup needs something the project runs, the promise above is broken.
+
+---
+
+This document is licensed under [CC BY 4.0](LICENSE.docs).

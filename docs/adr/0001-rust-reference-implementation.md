@@ -20,3 +20,7 @@ The reference implementation is written in Rust. The spec stays language neutral
 - Smaller initial contributor pool. Mitigated with good first issues and short ADRs like this one.
 - Protocol decisions get pressure tested by a stricter compiler. That is a feature here, not a cost: precision is what the spec needs.
 - This ADR exists so the question is answered once, in writing, instead of being re-litigated in every new thread.
+
+---
+
+This document is licensed under [CC BY 4.0](../../LICENSE.docs).

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fixed-size cell codec for the [mesh wire format](https://github.com/codehubbers/mesh/blob/main/WIRE_FORMAT.md).
 //!
 //! Every cell on the wire is exactly [`CELL_SIZE`] bytes. This crate models a

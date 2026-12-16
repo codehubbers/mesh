@@ -141,6 +141,7 @@ Any implementation must cover at minimum:
 
 - Data reliability details ([ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md)): acknowledgement and data sequence number encoding inside the sealed payload, and starting values for the rate limit and the in-flight window
 - What exactly goes in the 4-byte relay hint
+- How a relayed cell reaches its session at the destination. A relay cell's routing context holds the destination key prefix and hint, not the session id, and its 1172-byte sealed payload cannot hold a complete 1200-byte inner cell. The spec needs to say what the destination uses to find the session, which header fields are associated data for the end-to-end AEAD, and therefore where header tampering is detected: ground rule 3 says "at the next hop", but a relay cannot verify the end-to-end AEAD
 
 ---
 

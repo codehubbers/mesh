@@ -74,6 +74,8 @@ expect violation $E epoch_guarded finding_epoch_ratelimit_random  propNoGenuineR
 expect violation $E epoch_guarded finding_epoch_prevevict_random  propNoEarlyPrevEviction
 echo "== epoch.qnt: proposed fix (echo hold)"
 expect ok        $E epoch_fix_echo       -  propNoStrand "${EPOCH_INV[@]}"
+expect violation $E epoch_fix_echo       finding_fix_echo_stall  propNoDeadStall
+expect ok        $E epoch_guarded        -  propNoDeadStall
 fi
 
 if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
@@ -88,6 +90,9 @@ if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
   expect violation $C cookie_w_retransUncounted   cookie_w_retransUncounted   invBudget
   expect violation $C cookie_w_ackUncounted       cookie_w_ackUncounted       invBudget
   expect violation $C cookie_w_cookieUncounted    cookie_w_cookieUncounted    invBudget
+  expect violation $C cookie_w_hsUncounted        cookie_w_hsUncounted        invBudget
+  expect violation $C cookie_w_cookieOnAnyCell     cookie_w_cookieOnAnyCell    invStrictOneCookie
+  expect ok        $C cookie_w_cookieOnAnyCell     -                           invBudget
   expect ok        $C cookie_ws_retransUncounted  -                           invBudget
   expect ok        $C cookie_ws_ackUncounted      -                           invBudget
   expect ok        $C cookie_ws_cookieUncounted   -                           invBudget

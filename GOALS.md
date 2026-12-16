@@ -20,6 +20,8 @@ One caveat belongs next to the first user. That journalist is where mesh is goin
 
 ## What v0 promises
 
+v0 is a project milestone, not a wire version. It runs on wire version 1, the internal test suite; wire version 2 is the proposed first public suite ([ADR 0003](docs/adr/0003-v0-milestone-runs-on-wire-version-1.md)).
+
 - Reach another mesh node by name, with traffic unreadable by anyone in between.
 - Work from two laptops behind home NAT, with zero infrastructure the project operates. Rendezvous and relay are capabilities any node can announce, not roles we grant; in the minimal test topology a third node, run by a participant, provides them.
 - Content protection against everyone up to and including malicious relays, by default.

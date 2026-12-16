@@ -13,6 +13,8 @@ This document is deliberately small. It says what a cell looks like on the wire,
 
 ## Version 1 parameter set
 
+Version 1 is the internal interoperability and test suite: it must not be presented to users as the production suite. The v0 milestone in [GOALS.md](GOALS.md) runs on it ([ADR 0003](docs/adr/0003-v0-milestone-runs-on-wire-version-1.md)), and version 2 in [SUITE_2.md](SUITE_2.md) is the proposed first public suite.
+
 - Cell size: 1200 bytes
 - Rekey: every 2 minutes or 2^16 messages, whichever comes first
 - Re-handshake: every hour

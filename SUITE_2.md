@@ -91,13 +91,13 @@ The 1200-byte cell size and cell header stay unchanged. Bytes 28 to 1199 provide
 A responder must not allocate a multi-cell reassembly buffer merely because an unverified source sent a fragment.
 
 1. The initiator starts with a single-cell handshake initiation.
-2. The responder replies with at most one cell containing a short-lived cookie.
+2. The responder replies to each initiation cell with exactly one cell containing a short-lived cookie, and sends nothing else to that source. The responder never retransmits a cookie cell; if it is lost, the initiator retransmits its initiation.
 3. Only after the initiator returns a valid cookie may the responder allocate bounded reassembly state and continue the handshake.
-4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Cookie replies, acknowledgements, retransmissions, and handshake messages all count against this budget.
+4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Steps 2 and 3 keep this budget by construction: before verification the responder sends only cookie cells, one per 1200-byte initiation cell received, and no handshake, acknowledgement or retransmitted cells.
 
-When the responder's expected post-quantum flight is larger than the initiator's next flight, the initiator adds dummy handshake cells until its flight covers the expected response. The required padding target is fixed by the suite and flight type rather than chosen dynamically. The responder tracks `bytes_received` per unverified source and refuses to emit cell `N+1` until incoming initiator cells cover that cell's byte budget. These padding cells have no additional handshake semantics.
+After verification the initiator still pads its flights. When the responder's expected post-quantum flight is larger than the initiator's next flight, the initiator adds dummy handshake cells until its flight covers the expected response. The required padding target is fixed by the suite and flight type rather than chosen dynamically. This keeps the handshake property from [WIRE_FORMAT.md](WIRE_FORMAT.md#padding) that a responder never sends more bytes than it received, for every flight and not only before verification. The responder tracks `bytes_received` per source during the handshake and refuses to emit cell `N+1` until incoming initiator cells cover that cell's byte budget. These padding cells have no additional handshake semantics.
 
-Initiator padding and the cookie solve different problems: padding preserves the amplification budget, while the cookie establishes return reachability before reassembly allocation. Neither replaces the other.
+Initiator padding and the cookie solve different problems: the cookie establishes return reachability before any reassembly allocation or handshake output, while padding keeps every responder flight no larger than the initiator flight that caused it. Neither replaces the other. This strict ordering resolves [issue #28](https://github.com/codehubbers/mesh/issues/28); see [ADR 0004](docs/adr/0004-strict-cookie-gate.md).
 
 The cookie should be stateless at the responder. It can contain a timestamp and an authentication tag computed with a rotating local secret over the observed source endpoint, suite, initiation nonce or digest, and expiry. A cookie proves return reachability for that endpoint during a short window; it does not authenticate a mesh identity and must not become a long-lived tracking token.
 

@@ -19,7 +19,7 @@ Wire version 2 needs the hardest unfinished design work in the project: a multi-
 
 The v0 milestone runs on wire version 1. Wire version 2 remains the proposed first public suite.
 
-v0 nodes are prototypes for testing the network, not something users rely on. GOALS.md already says the first audience should not rely on v0. So running v0 on the internal suite fits SUITE_2.md's rule that wire version 1 must not be presented to users as the production suite.
+v0 nodes are prototypes for testing the network. GOALS.md already warns that its first user, a journalist under censorship, should not rely on v0, because v0 has no traffic camouflage. Running v0 on the internal suite adds a second reason: SUITE_2.md says wire version 1 must not be presented to users as the production suite, so v0 is not a production release. GOALS.md now says so next to the v0 promises.
 
 ## Consequences
 

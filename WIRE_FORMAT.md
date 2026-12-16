@@ -13,13 +13,14 @@ This document is deliberately small. It says what a cell looks like on the wire,
 
 ## Version 1 parameter set
 
-Version 1 is the internal interoperability and test suite: it must not be presented to users as the production suite. The v0 milestone in [GOALS.md](GOALS.md) runs on it ([ADR 0003](docs/adr/0003-v0-milestone-runs-on-wire-version-1.md)), and version 2 in [SUITE_2.md](SUITE_2.md) is the proposed first public suite.
+Version 1 is the internal interoperability and test suite ([SUITE_2.md section 1](SUITE_2.md#1-suite-selection)). [ADR 0003](docs/adr/0003-v0-milestone-runs-on-wire-version-1.md) proposes that the v0 milestone in [GOALS.md](GOALS.md) runs on it; version 2 in [SUITE_2.md](SUITE_2.md) is the proposed first public suite.
 
 - Cell size: 1200 bytes
 - Rekey: every 2 minutes or 2^16 messages, whichever comes first
 - Re-handshake: every hour
 - Cipher suite: Noise (IK when the peer key is known, XX otherwise), ChaCha20-Poly1305, BLAKE2s. One fixed suite, no negotiation
 - Previous-key grace cap: 10 seconds (versioned parameter; non-extendable)
+- Replay window size, data rate limit and in-flight data window: not yet set (see open questions)
 
 ## Cell layout
 
@@ -52,7 +53,7 @@ Retransmit backoff is randomized within a window, because fixed retry intervals 
 
 XX for peers you have not talked to, IK once the key is cached (petname resolution hands you the key anyway). The first IK payload stays empty in v0: it is only protected by `es` and `ss`, so it is not forward secret, and 0-RTT is an optimization for traffic we do not have yet. If we want it later, it comes with a preshared key or a resumption scheme, and its own row in the threat model.
 
-UDP is unreliable, so the handshake layer carries its own minimal reliability: stop and wait, exponential backoff with jitter, give up after N tries and report unreachable. Handshake cells are the only cells this layer retransmits as they are. Data cells are recovered by the [data reliability](#data-reliability) scheme, which sends each retransmission as a new cell with a fresh nonce.
+UDP is unreliable, so the handshake layer carries its own minimal reliability, driven by the initiator: stop and wait, exponential backoff with jitter, give up after N tries and report unreachable. The responder never retransmits on its own timer; it resends its last flight only when a retransmitted initiator flight arrives, so it never sends more than it received. Handshake cells are the only cells this layer retransmits verbatim. Data cells are recovered by the [data reliability](#data-reliability) scheme, which sends each retransmission as a new cell with a fresh nonce.
 
 ## Sessions
 
@@ -60,10 +61,10 @@ Each session has a random 16-byte session id, chosen by the initiator, carried i
 
 ## Data reliability
 
-Decided in [ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md): v0 uses a minimal acknowledgement scheme, option (b) of the three candidates from the thread.
+Proposed in [ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md): wire version 1 uses a minimal acknowledgement scheme, option (b) of the three candidates from the thread.
 
 - Acknowledgements travel inside the sealed payload of ordinary transport cells and name the nonce of the cell they acknowledge.
-- A retransmitted data cell gets a fresh nonce: reusing a nonce would reuse an AEAD nonce, and the replay window would drop it. The sealed payload therefore carries a data sequence number for duplicate detection.
+- A retransmitted data cell is a new cell with a fresh nonce: the replay window would drop a copy with a used nonce, and re-encrypting changed content (such as an updated acknowledgement) under a used nonce would break the AEAD. The sealed payload therefore carries a data sequence number for duplicate detection, wide enough not to wrap within a session. A 1-bit alternating number is not enough, because UDP can deliver a delayed retransmission of old data after newer data.
 - The sender paces data with a fixed rate limit and no congestion control.
 - The rate limit and the number of unacknowledged data cells in flight are versioned parameters, so full reliability with congestion control (option (c), QUIC territory) can replace this scheme in a later version.
 
@@ -110,7 +111,7 @@ To avoid receiver-side lockstep and desynchronization under UDP packet loss, eac
 
 - **Message-count trigger:** after sending the 2^16-th message in an epoch (sequence `0xFFFF`), the sender unconditionally calls `Rekey()` and starts the next epoch at sequence `0` (`nonce = (current_epoch + 1) << 16`).
 - **Timer trigger (with liveness hold):** the 2-minute rekey timer is local to each sender direction. When the timer fires before 2^16 messages are sent on that direction, the sender advances to the next epoch (`nonce = (current_epoch + 1) << 16` and `Rekey()`) **only if** it has received at least one authenticated cell from the peer since entering `current_epoch` (proving peer liveness). If no peer cell has been authenticated during `current_epoch` (e.g., during a network outage), the sender holds the timer jump until peer liveness resumes. This bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact.
-- A direction whose peer sends nothing back (one-way traffic with dummy cells off) therefore rekeys only on the count trigger until the next full re-handshake.
+- A direction whose peer sends nothing back (no data, acknowledgements or dummy cells) therefore rekeys only on the count trigger until the next full re-handshake.
 - **Receiver clock rule:** the receiver **never** rekeys an incoming direction on its own local clock; incoming epoch transitions are strictly wire-driven by the first authenticated cell from the new epoch.
 
 ### Authenticated transition and DoS bounds
@@ -139,8 +140,9 @@ Any implementation must cover at minimum:
 
 ## Open questions
 
-- Data reliability details ([ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md)): acknowledgement and data sequence number encoding inside the sealed payload, and starting values for the rate limit and the in-flight window
+- Data reliability details ([ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md)): acknowledgement and data sequence number encoding inside the sealed payload, how the payload marks a cell as data, acknowledgement-only or dummy, and starting values for the rate limit, the in-flight window and the replay window size
 - What exactly goes in the 4-byte relay hint
+- Epoch drift beyond one epoch. The receiver accepts at most one epoch forward, but a sender can still get two or more epochs ahead, and the direction then stalls until the hourly re-handshake. The count trigger has no liveness hold, so losing 2^16 consecutive cells in one direction moves the sender to `E + 2`. The timer hold only checks that cells arrive from the peer, not that the peer received anything: with one-way loss the sender advances once per timer interval, and in test vector 7 liveness can return before any `E + 1` cell reaches the receiver. A candidate fix is to let a sender leave an epoch only after the peer has acknowledged a cell from it, using the acknowledgements from [ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md)
 - How a relayed cell reaches its session at the destination. A relay cell's routing context holds the destination key prefix and hint, not the session id, and its 1172-byte sealed payload cannot hold a complete 1200-byte inner cell. The spec needs to say what the destination uses to find the session, which header fields are associated data for the end-to-end AEAD, and therefore where header tampering is detected: ground rule 3 says "at the next hop", but a relay cannot verify the end-to-end AEAD
 
 ---

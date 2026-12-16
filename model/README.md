@@ -1,0 +1,245 @@
+# mesh protocol models (Quint)
+
+This directory holds executable models for two parts of the mesh spec:
+
+- the per-direction key-epoch and rekey state machine in [WIRE_FORMAT.md](../WIRE_FORMAT.md), "Rekey and key epochs";
+- the suite 2 cookie gate, anti-amplification budget and bounded reassembly in [SUITE_2.md](../SUITE_2.md), section 4.
+
+The models follow the requirements of [issue #20](https://github.com/codehubbers/mesh/issues/20). For every property there is a guarded model (the spec as written) and at least one weakened model, and each weakened model yields a concrete counterexample trace. The trace files are ITF JSON and can be turned into conformance test vectors.
+
+Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md).
+
+| File | Contents |
+| --- | --- |
+| `epoch.qnt` | Epoch/rekey model and its instances (guarded, 9 weakened, 1 proposed fix) |
+| `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios |
+| `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 13 weakened) |
+| `cookie_vectors.qnt` | Deterministic runs: both readings, stale/rebound/forged cookies, limits, finding scenarios |
+| `check.sh` | Reproduces every result below and exits non-zero on any unexpected outcome |
+| `traces/` | ITF traces: every counterexample and every deterministic scenario |
+| `FINDINGS.md` | Ambiguities and failures in the spec, each tied to a trace |
+
+## Reproduce
+
+```sh
+model/check.sh                      # about 10 minutes; rewrites model/traces/
+SAMPLES=100000 STEPS=60 model/check.sh   # deeper
+ONLY=epoch model/check.sh           # or ONLY=cookie
+```
+
+Every command `check.sh` runs has this shape. All are pinned to a seed and a backend.
+
+```sh
+npx @informalsystems/quint@0.35.0 typecheck model/epoch.qnt
+npx @informalsystems/quint@0.35.0 run --main=epoch_guarded \
+    --invariants invCapPlusOne invAuthOnlyMutation invNoReplay invGraceCap \
+                 invTimerDrift invNextKeyFresh invPrevScoped invAcceptOnlyAuth \
+    --max-samples=20000 --max-steps=40 --seed=1 --backend=rust model/epoch.qnt
+npx @informalsystems/quint@0.35.0 run --main=epoch_w_noCap --invariants invCapPlusOne \
+    --max-samples=20000 --max-steps=4 --seed=1 --backend=rust \
+    --out-itf model/traces/epoch_w_noCap.itf.json model/epoch.qnt
+npx @informalsystems/quint@0.35.0 test --main=epoch_vectors --backend=rust \
+    --out-itf 'model/traces/test_{test}.itf.json' model/epoch_vectors.qnt
+```
+
+For a violation, `check.sh` tries `--max-steps` = 4, 6, 8, 10, 12, 15, 20, 25, 30, 40 and keeps the first depth that fails. The saved counterexamples are therefore short, but random search does not guarantee they are minimal.
+
+### Versions
+
+| Item | Version |
+| --- | --- |
+| Quint | 0.35.0 (`npx @informalsystems/quint@0.35.0`) |
+| Rust evaluator | v0.8.0 (Quint downloads it into `~/.quint/` on first use) |
+| Node | v25.9.0 |
+| Source commit | `a43b524` (main, "Merge pull request #31") |
+
+Java is not installed, so `quint verify` (Apalache) was not used. All results come from `quint typecheck`, `quint run` (random simulation) and `quint test`.
+
+## What is modelled
+
+### `epoch.qnt`
+
+The model covers one direction in full: a sender `tx` and that direction's receiver `rx`.
+
+- **Reverse direction.** It is reduced to one event, `peerAuth`: "the sender's node authenticated a cell from the peer". That event is the input to the liveness hold (WF:109). The `revUp` flag models an outage of the reverse path.
+- **Forward channel.**
+  - `inflight` is the honest network: cells can be lost (`lose`), duplicated (`deliver` with `dup = true`) and delivered in any order.
+  - `advKnown` holds every genuine cell ever sent. The adversary can replay any of them at any time (`advReplay`).
+  - The adversary can also inject forged cells with any session generation, epoch and sequence number (`advForge`). These never authenticate.
+- **Clock.** `tick` advances `now`. It drives the sender's rekey timer, the receiver's grace cap and the per-tick rate limit. The receiver never changes epoch on a tick (WF:111).
+- **Re-handshake.** `reHandshake` rotates the session generation (the session id) and resets both ends (WF:92, 96-98).
+
+### `cookie.qnt`
+
+One responder faces four sources:
+
+| Source | Role |
+| --- | --- |
+| 0, 1 | Endpoints the attacker owns: it receives the cookies sent to them |
+| 2 | A victim whose address the attacker spoofs: the attacker never sees cells sent there |
+| 3 | An honest initiator, whose cookie replies can be lost |
+
+**Inputs to the responder:** initiations, padding cells, fragments that declare a length, and returned cookies (genuine, forged, expired, or issued to another endpoint).
+
+**Outputs:** cookie replies, handshake cells, acks and retransmissions.
+
+**Ghost counters:** `wireSent` and `wireRecv` record the true bytes on the wire before verification, independently of the responder's own accounting (`acct`). A missing charge therefore shows up as a violation.
+
+**Instances:**
+
+| Instance | Reading of issue #28 | Cookie scope |
+| --- | --- | --- |
+| `cookie_strict` | Strict: at most one cookie cell per initiation before verification, nothing else. **This is the reading selected for the spec.** | per initiation |
+| `cookie_loose` | Loose: handshake cells, acks and retransmissions are also allowed before verification, within the byte budget | per initiation |
+| `cookie_strict_perSource` | Strict, with "at most one cookie" read per source, as PR #24's P4 does | per source |
+
+The model complements the Z3 model in [PR #24](https://github.com/codehubbers/mesh/pull/24) rather than repeating it. It adds several sources, time, cookie lifetime and endpoint binding, forged and replayed cookies, the fragment-count, concurrent-state and lifetime caps, and loss on the cookie return path. [FINDINGS.md](FINDINGS.md) says where the two models agree and where they differ.
+
+### Abstractions
+
+- **Crypto is a label check.**
+  - In `epoch.qnt` a key is the pair (session generation, epoch). A cell authenticates iff it is genuine and its (gen, epoch) equals the key label, so `auth_ok` is computed, not chosen freely. A stale `next_key` from an old session really does fail.
+  - In `cookie.qnt` a cookie is (endpoint, issue time, genuine). It is valid iff it is genuine, issued to this endpoint, and not expired.
+  - No cryptographic property is modelled beyond this.
+- **Nonces.** A nonce is the pair (epoch, seq); on the wire it is `(epoch << 16) | seq`. Ordering the pairs lexicographically gives the same order as the numbers.
+- **Byte counts.** Every cell costs 1200 bytes (WF:9), so the cookie budget is exact when counted in cells. Bytes are kept only for readability.
+- **Sizes.** The numbers are small, so random simulation reaches boundaries quickly. No rule depends on the real values.
+
+| Constant | Model | Spec | Why small is enough |
+| --- | --- | --- | --- |
+| `M` (cells per epoch) | 2 | 2^16 (WF:17) | The count trigger depends only on "seq reached M" |
+| `REKEY_T` | 3 ticks | 2 min (WF:17) | Only its order relative to other events matters |
+| `GRACE` | 2 ticks | 10 s (WF:20) | Same |
+| `W` (replay window) | 2 | not fixed | Covers a whole epoch at M = 2 |
+| `RL` (next_key fails per tick) | 1 | not fixed (WF:116) | |
+| `MAX_EPOCH`, `MAX_TIME`, `MAX_GEN` | 4, 12, 1 | none | Bounds the exploration only |
+| `MAX_BYTES`, `MAX_FRAGS`, `MAX_STATES` | 3×1172, 3, 2 | open (S2:160) | Placeholders, as in PR #24 |
+| `LIFETIME`, `COOKIE_LIFE` | 3, 2 ticks | open (S2:104) | |
+
+- **Unspecified behaviour.** Where the spec is silent, the model makes an assumption and labels it in the source:
+  - the grace cap starts at the receiver's commit;
+  - the rekey timer restarts on every epoch entry;
+  - a rate-limited cell is dropped;
+  - the concurrent-state cap is global.
+
+  [FINDINGS.md](FINDINGS.md) F4, F7 and C5 discuss them.
+
+## Invariants and results
+
+Results below are from `check.sh` with 20 000 samples per run, plus the deeper runs listed under "Deeper runs". "steps ≤ n" is the search depth at which the saved counterexample was found.
+
+### Epoch model
+
+| Invariant | Spec | Guarded | Weakened variant (guard removed) | Counterexample |
+| --- | --- | --- | --- | --- |
+| `invCapPlusOne`: receiver moves at most +1 epoch per cell, and no AEAD check runs for an epoch beyond current+1 | WF:115 | holds | `epoch_w_noCap`: decrypt and commit any forward jump | yes, steps ≤ 4 |
+| `invAuthOnlyMutation`: current_epoch, active key and window, prev_key, old window and grace timer change only on an authenticated cell | WF:117 | holds | `epoch_w_mutateBeforeAuth` | yes, steps ≤ 4 |
+| `invNoReplay`: no (session, nonce) accepted twice, including across the epoch boundary and in the grace window | WF:33, 121-124 | holds | `epoch_w_noOldWindow`: old window dropped at commit | yes, steps ≤ 10 |
+| (same) | | | `epoch_w_oldWindowFrozen`: old window never updated (FINDINGS F6) | yes, steps ≤ 12 |
+| `invGraceCap`: an old-epoch cell is accepted only for epoch−1 and only before commit time + GRACE | WF:121-124 | holds | `epoch_w_graceReset`: grace timer reset by old-epoch cells | yes, steps ≤ 20 |
+| `invTimerDrift`: at most +1 timer-driven epoch while no peer cell is authenticated | WF:109 | holds | `epoch_w_noHold`: no liveness hold | yes, steps ≤ 10 |
+| `invNextKeyFresh`: a cached next_key is always the key for current_epoch+1 of the current session | WF:97-98, vector 5 | holds | `epoch_w_keepNextOnCommit` | yes, steps ≤ 6 |
+| (same) | | | `epoch_w_keepNextOnRehs` | yes, steps ≤ 4 |
+| `invPrevScoped`: prev_key belongs to the current session and epoch−1 | WF:97 | holds | `epoch_w_keepPrevOnRehs` | yes, steps ≤ 8 |
+| `invAcceptOnlyAuth`: sanity, nothing is accepted without authentication | WF:117 | holds | (implied by the above) | |
+
+**Spec-level properties.** These are not stated in the spec, but vectors 6 and 7 need them:
+
+| Property | Guarded model | Echo-hold fix (`epoch_fix_echo`) |
+| --- | --- | --- |
+| `propNoStrand` | **violated**, steps ≤ 12 (FINDINGS F1-F3) | holds |
+| `propNoGenuineRateLimitDrop` | **violated**, steps ≤ 8 (F4) | |
+| `propNoEarlyPrevEviction` | **violated**, steps ≤ 15 (F5) | |
+
+**Non-vacuity.** Every guarded epoch run also counts 12 `observation`s, and every one is reached, so the guarded passes are not vacuous:
+
+- rx epoch ≥ 2, a commit, and an old-epoch accept inside the grace cap;
+- a forged next-epoch cell checked, a far-future cell dropped, and an old cell dropped after grace;
+- grace expiry, a replay blocked, and a re-handshake while next_key is cached;
+- a timer rekey, a count rekey, and the hold engaged.
+
+**Liveness, as reachability.** Liveness itself needs Apalache or TLC, so it is checked as reachability witnesses in `epoch_vectors.qnt`:
+
+- `vector7OutageRecoveryTest`: after a multi-interval outage, the receiver reaches E+1 on the first E+1 cell.
+- `vector6BurstLossTest`: recovery after a burst across the epoch boundary.
+
+**Required vectors.** `vector1` to `vector7` in `epoch_vectors.qnt` encode WF:129-135 one by one, using the guarded parameters. All pass: 13 epoch scenarios, 1 fix scenario and 12 cookie scenarios, 26 in total.
+
+### Cookie model
+
+| Invariant | Spec | Strict | Loose | Weakened variant | Counterexample |
+| --- | --- | --- | --- | --- | --- |
+| `invNoAllocBeforeCookie`: no reassembly state without a valid cookie | S2:91, 95 | holds | holds | `cookie_w_allocBeforeCookie` | yes, steps ≤ 4 |
+| `invBudget`: until verified, bytes on the wire ≤ bytes received; cookie replies, acks, retransmissions and handshake cells all count | S2:96, WF:43 | holds | holds | `cookie_w_retransUncounted` (loose) | yes, steps ≤ 6 |
+| (same) | | | | `cookie_w_ackUncounted` (loose) | yes, steps ≤ 4 |
+| (same) | | | | `cookie_w_cookieUncounted` (loose) | yes, steps ≤ 4 |
+| (same) | | | | `cookie_ws_*` strict twins of the three above | **no**: under strict the budget holds by construction (FINDINGS C3) |
+| `invReassemblyBounded`: per-state bytes and fragment count | S2:84-85 | holds | holds | `cookie_w_noDeclaredCheck` | yes, steps ≤ 4 |
+| (same) | | | | `cookie_w_noFragCap` | yes, steps ≤ 12 |
+| `invConcurrentBounded` | S2:84 | holds | holds | `cookie_w_noConcurrentCap` | yes, steps ≤ 30 |
+| `invLifetime`: incomplete states expire | S2:84, 86 | holds | holds | `cookie_w_noExpiry` | yes, steps ≤ 15 |
+| `invVerifiedOnlyByReachability`: verified only by a genuine, unexpired cookie issued to that endpoint | S2:102 | holds | holds | `cookie_w_cookieUnbound` | yes, steps ≤ 4 |
+| (same) | | | | `cookie_w_expiredCookieOk` | yes, steps ≤ 6 |
+| `invStrictOneCookie`: at most one cookie cell per initiation | S2:94 | holds | holds | | |
+| `invNoHsBeforeCookie`: no handshake cell before the cookie (strict reading) | S2:95 | holds | **violated** (by design) | | |
+| `invNoHsStateBeforeCookie` | (FINDINGS C1) | holds | **violated** | | |
+| `invNoPerSourceStateBeforeCookie` | (FINDINGS C3) | **violated** (S2:98 tracking) | | | |
+| `propNoCookieStall` | (FINDINGS C2) | holds | | `cookie_strict_perSource` | yes, steps ≤ 4 |
+
+**Non-vacuity.** The guarded cookie runs reach every observation:
+
+- the honest initiator verified, given a reassembly state, and with its handshake flight complete;
+- both attacker endpoints verified;
+- the global state cap reached;
+- a fragment dropped before the cookie, and a cookie rejected;
+- the victim probed, and the budget exhausted;
+- a retransmission.
+
+`obsLooseHsBeforeCookie` is reached only under loose, as expected. Under strict, Quint prints a warning that it was never reached.
+
+**Witnesses.**
+
+- `strictHonestCompletesWithoutPaddingTest`: an honest handshake completes under strict with no padding cell.
+- `looseHsNeedsPaddingTest`: under loose, a handshake cell before the cookie needs a padding cell.
+
+### Deeper runs
+
+The guarded models were also run with `--max-samples=100000 --max-steps=60` and seeds 1, 2 and 3:
+
+| Instance | Invariants | Seeds 1, 2, 3 |
+| --- | --- | --- |
+| `epoch_guarded` | all `inv*` of the epoch model | DEEP_EPOCH |
+| `epoch_fix_echo` | `propNoStrand` + all `inv*` | DEEP_FIX |
+| `cookie_strict` | all `inv*` of the cookie model except `invNoPerSourceStateBeforeCookie` (see C3), plus `propNoCookieStall` | DEEP_STRICT |
+| `cookie_loose` | `invNoAllocBeforeCookie`, `invBudget`, `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime`, `invVerifiedOnlyByReachability`, `invStrictOneCookie` | DEEP_LOOSE |
+
+## Traces
+
+`traces/<instance>.itf.json` is the counterexample for a weakened instance. `traces/finding_*.itf.json` comes from a random run of a spec-level property on the guarded model. `traces/test_<name>.itf.json` is one deterministic scenario: a required vector, a witness, or a finding.
+
+Variable names in the ITF files carry the module path, for example `epoch_guarded::epoch::rx`.
+
+To read a trace:
+
+- `lastAction` names the step that was taken.
+- `lastRx` (epoch model) records the receiver's view of the last cell:
+  - `kind`: accept, commit, which drop;
+  - `decryptEpoch`: which key, if any, an AEAD check used;
+  - `epochBefore` / `epochAfter`, `stateChanged`, `authOk`.
+- In the cookie model, the per-source record `src` has the ghost counters `wireSent` and `wireRecv`.
+
+## Limits
+
+- **Random simulation is not exhaustive.** A guarded "holds" means no violation was found in the sampled traces, up to the step bound, for these parameters. It is not a proof. `quint verify` (Apalache) would give bounded proofs but needs Java, which was not available. PR #24's Z3 model proves its narrower property set by induction.
+- **No liveness checking.** Liveness is shown only as reachability, through witnesses and deterministic runs. "Eventually recovers" is not proved; F1 to F3 show it is false for the spec as written.
+- **No cryptography.** This is not a cryptographic proof. AEAD, key derivation and cookie MACs are idealised as label checks. Nonce reuse, key-usage limits, timing and side channels are out of scope.
+- **Small parameters.** The model uses small values (see Abstractions). Wraparound of the 48-bit epoch and 64-bit nonce, and overflow in general, are not modelled.
+- **Not an implementation proof.** Nothing here shows the Rust code in `crates/` matches the spec.
+- **Reduced reverse direction (epoch).** The reverse direction is the single event `peerAuth`, and both ends re-handshake atomically. The re-handshake itself (Noise, suite 2) is not modelled.
+- **Simplified cookies.** Secret rotation and address changes (S2:104) are not modelled, and cookie validity is an abstract predicate.
+- **Simplified reassembly.** Reassembly is one state per source. Fragment contents, overlap and duplicate rules (S2:85) are not modelled; only the fragment count is. Memory-pressure eviction is not modelled.
+- **Unspecified behaviour.** Where the spec is silent, the model picks one reading and says so in the source and in [FINDINGS.md](FINDINGS.md). A different reading can change a result.
+
+## Author
+
+d3vn0mi

@@ -159,7 +159,8 @@ These are required future specification work, not settled details that an implem
 - What exact Noise pattern and token sequence composes classical ephemeral DH, a post-quantum KEM, and the existing IK or XX identity flows?
 - What exact domain-separation labels and transcript and anti-downgrade inputs does the combiner use? Should we adopt a concrete CFRG hybrid KEM directly, or define a Noise-specific transcript combiner and obtain independent review?
 - Where exactly does the optional PSK token go, and how are base and PSK profiles assigned version or pattern identifiers?
-- What numeric starting caps should bound fragments per message, per-peer and global reassembly bytes, and concurrent states? What cookie lifetime, rotation, retry, and invalidation rules survive real network conditions while preserving the requirement that responder bytes never exceed received bytes in any handshake flight?
+- What numeric starting caps should bound fragments per message, per-peer and global reassembly bytes, and concurrent states? Is the cap on concurrent handshakes per source or global? What cookie lifetime, rotation, retry, and invalidation rules survive real network conditions while preserving the requirement that responder bytes never exceed received bytes in any handshake flight?
+- May one valid cookie reopen reassembly state after that state was dropped, and how often within the cookie's lifetime?
 - What canonical identity-document format and document history should we use, and how do rollover, revocation, partial signature failure, signature stripping, and downgrade attempts behave when one signing system fails?
 - Does the conservative suite need HQC as a third component, and what final standard and parameter set would allow it to graduate from this draft?
 - What do the default and conservative suites cost over Tor and constrained links, and is the added diversity worth the extra handshake loss and latency?

@@ -239,4 +239,19 @@ module epoch_fix_vectors {
       .then(peerAuth)                                  // echo = 1
       .then(countRekey)                                // seq == M: count trigger
       .expect(tx.epoch == 2 and rx.epoch == 1 and not(stranded))
+
+  // F1 under the echo hold: the strand becomes a stall. All epoch-1 cells
+  // are lost, the sequence space of epoch 1 is used up and no echo arrives,
+  // so the sender can neither send nor rekey. The direction is dead until a
+  // re-handshake, which the fix must therefore trigger.
+  run fixF1BecomesStallTest =
+    init
+      .then(send).then(deliver(cell(0, 0, 0), false))
+      .then(send).then(lose(cell(0, 0, 1)))
+      .then(countRekey)
+      .then(send).then(lose(cell(0, 1, 0)))
+      .then(send).then(lose(cell(0, 1, 1)))
+      .then(peerAuth)                                  // echo = 0 < 1
+      .expect(deadStall and not(stranded) and not(countGuard)
+              and not(timerGuard) and tx.seq == M)
 }

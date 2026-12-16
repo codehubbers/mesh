@@ -245,9 +245,12 @@ module epoch {
   }
 
   // WF:108 count trigger: after seq M-1 the sender rekeys unconditionally.
-  action countRekey = all {
+  val countGuard = and {
     tx.seq == M, tx.epoch < MAX_EPOCH,
     not(ECHO_HOLD) or tx.echo >= tx.epoch,
+  }
+  action countRekey = all {
+    countGuard,
     tx' = { ...tx, epoch: tx.epoch + 1, seq: 0, epochStart: now, peerSeen: false },
     rx' = rx, now' = now, revUp' = revUp, inflight' = inflight,
     advKnown' = advKnown, keepGhosts("countRekey"),
@@ -429,6 +432,17 @@ module epoch {
     tx.gen == rx.gen and tx.epoch >= rx.epoch + 2
     and not(inflight.exists(c => c.gen == rx.gen and c.epoch == rx.epoch + 1))
   val propNoStrand = not(stranded)
+
+  // P-stall: the sender has used up the sequence space of its epoch, may not
+  // rekey (ECHO_HOLD without an echo), and the receiver is behind with no
+  // cell of rx.epoch+1 left in flight. Nothing can move until a re-handshake.
+  // Trivially false in the spec models (the count trigger is unconditional);
+  // it measures the cost of the proposed fix.
+  val deadStall =
+    tx.gen == rx.gen and tx.seq == M and tx.epoch < MAX_EPOCH and not(countGuard)
+    and tx.epoch > rx.epoch
+    and not(inflight.exists(c => c.gen == rx.gen and c.epoch == rx.epoch + 1))
+  val propNoDeadStall = not(deadStall)
 
   // P-rl: a genuine next-epoch cell is never dropped by the rate limit.
   val propNoGenuineRateLimitDrop = not(everRLDropGenuine)

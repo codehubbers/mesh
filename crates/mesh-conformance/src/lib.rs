@@ -1,0 +1,13 @@
+//! Test-only crate that checks the language-neutral conformance vectors in
+//! `vectors/` against this repository's code.
+//!
+//! There is no library API here. The checks live in `tests/`:
+//!
+//! - `tests/cells.rs` runs `vectors/cells.json` against the real
+//!   [`mesh-wire`](https://github.com/codehubbers/mesh/tree/main/crates/mesh-wire)
+//!   codec.
+//! - `tests/rekey.rs` runs `vectors/rekey.json` against a small reference
+//!   epoch state machine defined inside that test, to prove the vectors are
+//!   self-consistent with the spec text.
+
+#![forbid(unsafe_code)]

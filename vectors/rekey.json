@@ -1112,7 +1112,7 @@
       "id": "tx-outage-liveness-hold",
       "role": "sender",
       "required_case": 7,
-      "comment": "Peer liveness is seen in epoch 7, then the link fails from t=60000 to t=420000 (three timer intervals) while the sender keeps sending. The timer fires once at t=120000 (advance to 8), then holds at t=240000 and t=360000 because no peer cell has authenticated in epoch 8. When a peer cell authenticates at t=421000 the overdue jump runs at once.",
+      "comment": "Peer liveness is seen in epoch 7, then every cell sent after t=60000 and before t=420000 is lost (three timer intervals) while the sender keeps sending. The timer fires once at t=120000 (advance to 8), then holds at t=240000 and t=360000 because no peer cell has authenticated in epoch 8. When a peer cell authenticates at t=421000 the overdue jump runs at once.",
       "spec_ref": "WIRE-107, WIRE-109",
       "flags": [
         "TimerBoundary",

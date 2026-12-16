@@ -9,6 +9,24 @@ Severity is our judgement: **high** means a direction or handshake can stop work
 
 None of the spec documents were edited. Proposed wording is a suggestion for whoever owns them.
 
+## Status
+
+The findings below describe the spec at `a43b524`. A separate documentation change (branch `docs/spec-consistency`) has since addressed them as follows:
+
+| Finding | Status |
+| --- | --- |
+| F1, F2, F3 | Open question "Epoch drift beyond one epoch" in WIRE_FORMAT.md, with the acknowledgement-based hold and the immediate re-handshake at sequence `0xFFFF` as the candidate fix |
+| F4, F5, F6, F7, F8 | Open questions in WIRE_FORMAT.md |
+| F9 | Fixed: THREAT_MODEL.md describes per-direction epochs |
+| C1 | Resolved by ADR 0004, which proposes the strict reading |
+| C2 | Fixed: SUITE_2.md step 2 allows at most one cookie cell per initiation cell |
+| C3 | Fixed: per-source `bytes_received` tracking now applies only after verification, until the handshake completes |
+| C4, C5 | Open questions in SUITE_2.md |
+| C6 | Fixed: both documents apply "never more than received" to every responder flight, cookie cells before verification and padded or prompted flights after |
+| C7 | Fixed: initiator padding is described as a property of flights after verification |
+
+The models themselves still encode the `a43b524` text, including both cookie readings, so the traces stay reproducible.
+
 ## Key epochs and rekey (WIRE_FORMAT.md, "Rekey and key epochs")
 
 The underlying problem in F1 to F3: the receiver accepts at most `current_epoch + 1` (WF:115), and nonces never go back (WF:92). Once the sender is two epochs ahead and every cell of the epoch in between is gone, the receiver drops everything before decryption. This lasts until the next hourly re-handshake (WF:18). The model calls this state `stranded` (property `propNoStrand`), and it is reachable from the spec as written.

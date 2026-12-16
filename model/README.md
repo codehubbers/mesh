@@ -7,7 +7,7 @@ This directory holds executable models for two parts of the mesh spec:
 
 The models follow the requirements of [issue #20](https://github.com/codehubbers/mesh/issues/20). For every property there is a guarded model (the spec as written) and at least one weakened model, and each weakened model yields a concrete counterexample trace. The trace files are ITF JSON and can be turned into conformance test vectors.
 
-Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md).
+Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with their current status. The models and every `WF:` and `S2:` line reference in this directory describe the spec at commit `a43b524`.
 
 | File | Contents |
 | --- | --- |

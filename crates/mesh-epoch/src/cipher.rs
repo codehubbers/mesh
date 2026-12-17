@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The items here are `pub` because `Duplex` names them in its signature, but
-// lib.rs does not export them. Only this crate's own tests can swap the cipher.
-
 use chacha20poly1305::ChaCha20Poly1305;
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use mesh_wire::{HEADER_SIZE, PAYLOAD_SIZE};
@@ -11,7 +8,7 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::{KEY_SIZE, Nonce, TransportKey};
 
 /// Size of the AEAD tag that ends every sealed payload, in bytes.
-pub const TAG_SIZE: usize = 16;
+pub(crate) const TAG_SIZE: usize = 16;
 
 /// Size of the plaintext inside a transport cell, in bytes.
 ///
@@ -21,14 +18,14 @@ pub const PLAINTEXT_SIZE: usize = PAYLOAD_SIZE - TAG_SIZE;
 
 /// The cipher refused an operation, or a cell did not authenticate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CipherError;
+pub(crate) struct CipherError;
 
 /// The three operations the epoch state machines need from a cipher.
 ///
 /// This is a seam for tests, not a negotiation point: wire version 1 has one
 /// suite, [`ChaChaPoly`]. Every method can fail. When one does, no nonce is
 /// spent and no cell is accepted.
-pub trait TransportCipher {
+pub(crate) trait TransportCipher {
     /// Encrypts `buffer` in place and returns the tag.
     fn seal(
         &self,
@@ -61,7 +58,7 @@ const _: () = {
 /// ChaCha20-Poly1305 as Noise uses it, with the 28-byte cell header as
 /// associated data.
 #[derive(Debug, Clone, Copy)]
-pub struct ChaChaPoly;
+pub(crate) struct ChaChaPoly;
 
 impl ChaChaPoly {
     // Built per operation and dropped (zeroized) right after, so the cipher never

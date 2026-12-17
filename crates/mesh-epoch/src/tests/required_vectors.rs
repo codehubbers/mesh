@@ -598,6 +598,12 @@ fn the_reserved_nonce_is_never_sent_or_accepted() {
     }
     assert_eq!(sender.state().next_sequence, None);
     assert_eq!(sender.state().current_epoch, max);
+    // A due timer has nothing left to wait for, so it does not read as held.
+    assert_eq!(
+        sender.tick(at(INTERVAL)).unwrap_err(),
+        SendError::NonceSpaceExhausted
+    );
+    assert!(!sender.state().timer_held);
     assert_eq!(
         start(Nonce::RESERVED).seal(&pattern(), at(0)).unwrap_err(),
         SendError::NonceSpaceExhausted

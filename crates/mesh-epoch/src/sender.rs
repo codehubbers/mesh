@@ -221,7 +221,7 @@ impl<C> Sender<C> {
             next_sequence: self.next_sequence,
             epoch_started_at: self.epoch_started_at,
             peer_live: self.peer_live,
-            timer_held: self.timer_due() && !self.peer_live,
+            timer_held: self.next_sequence.is_some() && self.timer_due() && !self.peer_live,
         }
     }
 

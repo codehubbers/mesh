@@ -16,11 +16,12 @@ use std::vec::Vec;
 use mesh_wire::{CELL_SIZE, Cell, CellType, VERSION_V1};
 
 use super::{Plaintext, Probe, Rng, SESSION, at, key, nonce, pattern};
+use crate::duplex::Halves;
 use crate::params::Params;
 use crate::receiver::Receiver;
 use crate::replay::REPLAY_WINDOW;
 use crate::sender::Sender;
-use crate::{Duplex, KeySlot, ReceiverState, Reject, TimerOutcome, TransportKey};
+use crate::{KeySlot, ReceiverState, Reject, TimerOutcome, TransportKey};
 
 /// Short intervals, so that a few thousand steps cross many epochs.
 const FAST: Params = Params {
@@ -47,7 +48,7 @@ struct Ledger {
 }
 
 struct Endpoint {
-    duplex: Duplex<Probe>,
+    halves: Halves<Probe>,
     cipher: Probe,
     /// The latest time this endpoint has been shown.
     clock: u64,
@@ -96,7 +97,7 @@ fn session(rng: &mut Rng, toy: bool) -> ([u8; 16], [Endpoint; 2], [Ledger; 2]) {
             at(0),
         );
         Endpoint {
-            duplex: Duplex::from_parts(sender, receiver),
+            halves: Halves { sender, receiver },
             cipher,
             clock: 0,
             heard_peer: false,
@@ -149,9 +150,9 @@ impl World {
             *byte = self.rng.next() as u8;
         }
         let reading = self.read_clock(me);
-        let before = self.ends[me].duplex.sender_state();
-        let cell = self.ends[me].duplex.seal(&plaintext, at(reading)).unwrap();
-        let after = self.ends[me].duplex.sender_state();
+        let before = self.ends[me].halves.sender.state();
+        let cell = self.ends[me].halves.seal(&plaintext, at(reading)).unwrap();
+        let after = self.ends[me].halves.sender.state();
 
         // Strictly increasing within a session: no nonce is ever reused.
         let nonce = cell.nonce();
@@ -194,7 +195,7 @@ impl World {
 
     fn tick(&mut self, me: usize) {
         let reading = self.read_clock(me);
-        let outcome = self.ends[me].duplex.tick(at(reading)).unwrap();
+        let outcome = self.ends[me].halves.tick(at(reading)).unwrap();
         match outcome {
             TimerOutcome::Idle => {}
             TimerOutcome::Held => {
@@ -210,7 +211,7 @@ impl World {
     }
 
     fn check_grace(&self, me: usize) {
-        let state = self.ends[me].duplex.receiver_state();
+        let state = self.ends[me].halves.receiver.state();
         if let Some(expires_at) = state.prev_expires_at {
             assert!(self.ends[me].clock < expires_at.as_millis());
             assert!(expires_at.as_millis() <= self.ends[me].clock + FAST.grace_cap_ms);
@@ -317,16 +318,16 @@ impl World {
             current_epoch: ledger.current_epoch,
             prev_epoch: ledger.previous.map(|(epoch, _)| epoch),
             prev_expires_at: ledger.previous.map(|(_, until)| at(until)),
-            ..self.ends[to].duplex.receiver_state()
+            ..self.ends[to].halves.receiver.state()
         };
         let expected = self.oracle(to, &cell);
 
-        let sender_before = self.ends[to].duplex.sender_state();
+        let sender_before = self.ends[to].halves.sender.state();
         let opens_before = self.ends[to].cipher.calls.open.get();
-        let result = self.ends[to].duplex.open(&cell, at(reading));
+        let result = self.ends[to].halves.open(&cell, at(reading));
         let opens = self.ends[to].cipher.calls.open.get() - opens_before;
-        let after = self.ends[to].duplex.receiver_state();
-        let sender_after = self.ends[to].duplex.sender_state();
+        let after = self.ends[to].halves.receiver.state();
+        let sender_after = self.ends[to].halves.sender.state();
 
         let verdict = result.as_ref().map(|opened| opened.slot()).map_err(|e| *e);
         assert_eq!(verdict, expected, "nonce {:#x} at {clock}", cell.nonce());
@@ -378,7 +379,7 @@ impl World {
     /// Builds something the network made up and delivers it.
     fn attack(&mut self) {
         let to = self.rng.below(2);
-        let epoch = self.ends[to].duplex.receiver_state().current_epoch;
+        let epoch = self.ends[to].halves.receiver.state().current_epoch;
         let sequence = self.rng.next() & 0xffff;
         let wire = match self.rng.below(8) {
             // Anything seen before, in this session or an earlier one. Half of
@@ -439,8 +440,8 @@ impl World {
 
     fn stranded(&self) -> bool {
         (0..2).any(|me| {
-            let sender = self.ends[me].duplex.sender_state();
-            let receiver = self.ends[1 - me].duplex.receiver_state();
+            let sender = self.ends[me].halves.sender.state();
+            let receiver = self.ends[1 - me].halves.receiver.state();
             sender.current_epoch > receiver.current_epoch + 1
         })
     }

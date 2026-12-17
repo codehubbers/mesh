@@ -39,13 +39,7 @@ impl core::error::Error for SharedKey {}
 ///   open anything, but it is only wiped when something calls into this type.
 /// - Re-handshake every hour by building a new `Duplex` from the new keys and
 ///   dropping this one. Dropping it wipes the keys and replay windows.
-///
-/// The type parameter exists for this crate's tests. Nothing outside can name
-/// another cipher.
-pub struct Duplex<C = ChaChaPoly> {
-    sender: Sender<C>,
-    receiver: Receiver<C>,
-}
+pub struct Duplex(Halves<ChaChaPoly>);
 
 impl Duplex {
     /// Starts both directions at epoch 0 from the two keys of a fresh handshake.
@@ -63,16 +57,10 @@ impl Duplex {
         if send_key.same_as(&receive_key) {
             return Err(SharedKey);
         }
-        Ok(Self::from_parts(
-            Sender::new(ChaChaPoly, send_key, session_id, Params::V1, now),
-            Receiver::new(ChaChaPoly, receive_key, session_id, Params::V1, now),
-        ))
-    }
-}
-
-impl<C: TransportCipher> Duplex<C> {
-    pub(crate) const fn from_parts(sender: Sender<C>, receiver: Receiver<C>) -> Self {
-        Self { sender, receiver }
+        Ok(Self(Halves {
+            sender: Sender::new(ChaChaPoly, send_key, session_id, Params::V1, now),
+            receiver: Receiver::new(ChaChaPoly, receive_key, session_id, Params::V1, now),
+        }))
     }
 
     /// Seals one plaintext into a cell.
@@ -85,10 +73,7 @@ impl<C: TransportCipher> Duplex<C> {
         plaintext: &[u8; PLAINTEXT_SIZE],
         now: Instant,
     ) -> Result<Cell, SendError> {
-        // An endpoint that sends but hears nothing back still has to discard its
-        // previous key on time.
-        self.receiver.tick(now);
-        self.sender.seal(plaintext, now)
+        self.0.seal(plaintext, now)
     }
 
     /// Authenticates and decrypts one cell, and if it is genuine tells the sender
@@ -98,6 +83,58 @@ impl<C: TransportCipher> Duplex<C> {
     /// cell claiming the next epoch can still cache that epoch's key and count
     /// one failure.
     pub fn open(&mut self, cell: &Cell, now: Instant) -> Result<Opened, Reject> {
+        self.0.open(cell, now)
+    }
+
+    /// Lets time pass: wipes the previous key once its grace cap is reached, and
+    /// runs the rekey timer if it is due.
+    pub fn tick(&mut self, now: Instant) -> Result<TimerOutcome, SendError> {
+        self.0.tick(now)
+    }
+
+    /// The non-secret state of the outgoing direction.
+    pub fn sender_state(&self) -> SenderState {
+        self.0.sender.state()
+    }
+
+    /// The non-secret state of the incoming direction.
+    pub fn receiver_state(&self) -> ReceiverState {
+        self.0.receiver.state()
+    }
+}
+
+impl core::fmt::Debug for Duplex {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Duplex")
+            .field("sender", &self.sender_state())
+            .field("receiver", &self.receiver_state())
+            .field("keys", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Both directions and what passes between them, for any cipher.
+///
+/// [`Duplex`] is this with the cipher fixed. The chaos sweep runs it with a
+/// faster one.
+pub(crate) struct Halves<C> {
+    pub(crate) sender: Sender<C>,
+    pub(crate) receiver: Receiver<C>,
+}
+
+impl<C: TransportCipher> Halves<C> {
+    pub(crate) fn seal(
+        &mut self,
+        plaintext: &[u8; PLAINTEXT_SIZE],
+        now: Instant,
+    ) -> Result<Cell, SendError> {
+        // An endpoint that sends but hears nothing back still has to discard its
+        // previous key on time.
+        self.receiver.tick(now);
+        self.sender.seal(plaintext, now)
+    }
+
+    pub(crate) fn open(&mut self, cell: &Cell, now: Instant) -> Result<Opened, Reject> {
         let opened = self.receiver.open(cell, now)?;
         // A sender that cannot rekey must not cost us a cell we have already
         // accepted. It reports the same error on its next `seal` or `tick`.
@@ -105,32 +142,8 @@ impl<C: TransportCipher> Duplex<C> {
         Ok(opened)
     }
 
-    /// Lets time pass: wipes the previous key once its grace cap is reached, and
-    /// runs the rekey timer if it is due.
-    pub fn tick(&mut self, now: Instant) -> Result<TimerOutcome, SendError> {
+    pub(crate) fn tick(&mut self, now: Instant) -> Result<TimerOutcome, SendError> {
         self.receiver.tick(now);
         self.sender.tick(now)
-    }
-}
-
-impl<C> Duplex<C> {
-    /// The non-secret state of the outgoing direction.
-    pub fn sender_state(&self) -> SenderState {
-        self.sender.state()
-    }
-
-    /// The non-secret state of the incoming direction.
-    pub fn receiver_state(&self) -> ReceiverState {
-        self.receiver.state()
-    }
-}
-
-impl<C> core::fmt::Debug for Duplex<C> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Duplex")
-            .field("sender", &self.sender_state())
-            .field("receiver", &self.receiver_state())
-            .field("keys", &"<redacted>")
-            .finish()
     }
 }

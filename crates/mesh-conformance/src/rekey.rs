@@ -152,9 +152,9 @@ pub struct ReceiverStateView {
 #[serde(deny_unknown_fields)]
 pub struct SenderState {
     pub current_epoch: u64,
-    pub next_seq: u64,
+    pub next_seq: Option<u64>,
     pub epoch_started_at_ms: u64,
-    pub peer_live: bool,
+    pub epoch_acked: bool,
 }
 
 #[derive(Deserialize)]
@@ -172,7 +172,8 @@ pub enum SenderEvent {
         _comment: Option<String>,
         expect: SenderExpect,
     },
-    PeerAuthenticated {
+    EpochAck {
+        epoch: u64,
         t_ms: u64,
         #[serde(default, rename = "comment")]
         _comment: Option<String>,

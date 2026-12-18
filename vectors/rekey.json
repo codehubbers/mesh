@@ -24,30 +24,30 @@
     "next_key_derivation": "lazy",
     "timer_boundary": "due_at_interval",
     "timer_restart": "every_epoch_entry",
-    "held_timer_release": "on_peer_authenticated"
+    "held_timer_release": "on_epoch_ack"
   },
   "notes": {
     "ReplayWindowSize": "Verdicts depend on parameters.replay_window: a nonce n is outside the window when highest - n >= replay_window.",
     "GraceBoundary": "Verdicts depend on parameters.grace_boundary: prev_key is gone at exactly commit time + grace_cap_ms.",
     "SinglePrevSlot": "Verdicts depend on parameters.retained_prev_epochs = 1: a new transition discards the older prev epoch immediately.",
     "TimerBoundary": "Verdicts depend on parameters.timer_boundary: the timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
-    "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the peer_authenticated event itself.",
+    "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the epoch_ack event itself.",
     "NextKeyCache": "Each eligible next-epoch cell gets one check against the same cached key."
   },
-  "number_of_tests": 12,
+  "number_of_tests": 13,
   "tests": [
     {
       "id": "tx-count-trigger",
       "role": "sender",
       "required_case": 1,
-      "comment": "Sender two messages before the 2^16 boundary of epoch 3. Sending sequence 0xFFFF triggers Rekey() unconditionally (peer_live is false, the count trigger has no liveness hold) and the next cell is nonce (3 + 1) << 16.",
+      "comment": "The peer acknowledges epoch 3 before the final sequence. Rekey after sealing that cell.",
       "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
       "flags": [],
       "initial_state": {
         "current_epoch": 3,
         "next_seq": 65534,
         "epoch_started_at_ms": 0,
-        "peer_live": false
+        "epoch_acked": false
       },
       "events": [
         {
@@ -61,9 +61,24 @@
               "current_epoch": 3,
               "next_seq": 65535,
               "epoch_started_at_ms": 0,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
+        },
+        {
+          "event": "epoch_ack",
+          "t_ms": 1000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 65535,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": true
+            }
+          },
+          "epoch": 3
         },
         {
           "event": "send",
@@ -77,7 +92,7 @@
               "current_epoch": 4,
               "next_seq": 0,
               "epoch_started_at_ms": 1001,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -92,7 +107,7 @@
               "current_epoch": 4,
               "next_seq": 1,
               "epoch_started_at_ms": 1001,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         }
@@ -1056,7 +1071,7 @@
       "id": "tx-outage-liveness-hold",
       "role": "sender",
       "required_case": 7,
-      "comment": "Peer liveness is seen in epoch 7, then every cell sent after t=60000 and before t=420000 is lost (three timer intervals) while the sender keeps sending. The timer fires once at t=120000 (advance to 8), then holds at t=240000 and t=360000 because no peer cell has authenticated in epoch 8. When a peer cell authenticates at t=421000 the overdue jump runs at once.",
+      "comment": "Only an ACK for epoch 8 releases the held timer after the outage. A delayed echo for epoch 7 has no effect.",
       "spec_ref": "WIRE-107, WIRE-109",
       "flags": [
         "TimerBoundary",
@@ -1066,11 +1081,11 @@
         "current_epoch": 7,
         "next_seq": 256,
         "epoch_started_at_ms": 0,
-        "peer_live": false
+        "epoch_acked": false
       },
       "events": [
         {
-          "event": "peer_authenticated",
+          "event": "epoch_ack",
           "t_ms": 10000,
           "expect": {
             "rekeyed": false,
@@ -1079,9 +1094,10 @@
               "current_epoch": 7,
               "next_seq": 256,
               "epoch_started_at_ms": 0,
-              "peer_live": true
+              "epoch_acked": true
             }
-          }
+          },
+          "epoch": 7
         },
         {
           "event": "send",
@@ -1094,7 +1110,7 @@
               "current_epoch": 7,
               "next_seq": 257,
               "epoch_started_at_ms": 0,
-              "peer_live": true
+              "epoch_acked": true
             }
           }
         },
@@ -1110,14 +1126,14 @@
               "current_epoch": 7,
               "next_seq": 258,
               "epoch_started_at_ms": 0,
-              "peer_live": true
+              "epoch_acked": true
             }
           }
         },
         {
           "event": "tick",
           "t_ms": 120000,
-          "comment": "Timer fires with liveness proven in epoch 7: advance to epoch 8.",
+          "comment": "Timer fires with epoch 7 acknowledged: advance to epoch 8.",
           "expect": {
             "rekeyed": true,
             "timer_held": false,
@@ -1125,7 +1141,7 @@
               "current_epoch": 8,
               "next_seq": 0,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -1140,7 +1156,7 @@
               "current_epoch": 8,
               "next_seq": 1,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -1155,14 +1171,14 @@
               "current_epoch": 8,
               "next_seq": 2,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
         {
           "event": "tick",
           "t_ms": 240000,
-          "comment": "Timer due, no peer cell authenticated in epoch 8: hold.",
+          "comment": "Timer due, no ACK for epoch 8: hold.",
           "expect": {
             "rekeyed": false,
             "timer_held": true,
@@ -1170,7 +1186,7 @@
               "current_epoch": 8,
               "next_seq": 2,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -1185,7 +1201,7 @@
               "current_epoch": 8,
               "next_seq": 3,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -1200,7 +1216,7 @@
               "current_epoch": 8,
               "next_seq": 3,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
@@ -1216,14 +1232,29 @@
               "current_epoch": 8,
               "next_seq": 4,
               "epoch_started_at_ms": 120000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         },
         {
-          "event": "peer_authenticated",
+          "event": "epoch_ack",
+          "t_ms": 420500,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 4,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          },
+          "epoch": 7
+        },
+        {
+          "event": "epoch_ack",
           "t_ms": 421000,
-          "comment": "Liveness resumes: the held jump runs now.",
+          "comment": "Epoch 8 acknowledged: the held jump runs now.",
           "expect": {
             "rekeyed": true,
             "timer_held": false,
@@ -1231,9 +1262,10 @@
               "current_epoch": 9,
               "next_seq": 0,
               "epoch_started_at_ms": 421000,
-              "peer_live": false
+              "epoch_acked": false
             }
-          }
+          },
+          "epoch": 8
         },
         {
           "event": "send",
@@ -1246,7 +1278,7 @@
               "current_epoch": 9,
               "next_seq": 1,
               "epoch_started_at_ms": 421000,
-              "peer_live": false
+              "epoch_acked": false
             }
           }
         }
@@ -1470,6 +1502,51 @@
           }
         }
       ]
+    },
+    {
+      "id": "tx-count-unacknowledged",
+      "role": "sender",
+      "comment": "Without an ACK stop before sealing sequence 65535. A null next_seq requires a fresh handshake.",
+      "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 3,
+        "next_seq": 65534,
+        "epoch_started_at_ms": 0,
+        "epoch_acked": false
+      },
+      "events": [
+        {
+          "event": "send",
+          "t_ms": 1000,
+          "expect": {
+            "emitted_nonce": "0x000000000003fffe",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 65535,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 1001,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": null,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        }
+      ],
+      "required_case": null
     }
   ]
 }

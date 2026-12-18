@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/codehubbers/mesh/vectors/schema/cells.schema.json",
+  "title": "mesh-wire cell codec conformance vectors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "name", "spec", "header", "constants", "parameters", "notes", "number_of_tests", "tests"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string" },
+    "spec": { "const": "WIRE_FORMAT.md" },
+    "header": { "type": "array", "items": { "type": "string" } },
+    "constants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cell_size", "header_size", "payload_size", "version", "cell_types"],
+      "properties": {
+        "cell_size": { "const": 1200 },
+        "header_size": { "const": 28 },
+        "payload_size": { "const": 1172 },
+        "version": { "const": 1 },
+        "cell_types": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["handshake", "transport", "relay"],
+          "properties": {
+            "handshake": { "const": 0 },
+            "transport": { "const": 1 },
+            "relay": { "const": 2 }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "description": "Choices the spec leaves open. See vectors/README.md, Spec gaps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error_precedence"],
+      "properties": {
+        "error_precedence": {
+          "description": "Order in which a multi-fault input is checked; the first failing check names the error kind.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/error_kind" }
+        }
+      }
+    },
+    "notes": {
+      "description": "Explanation of every flag used by a test.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "number_of_tests": { "type": "integer", "minimum": 0 },
+    "tests": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/parse_test" }, { "$ref": "#/$defs/build_test" }] }
+    }
+  },
+  "$defs": {
+    "hex": { "type": "string", "pattern": "^([0-9a-f]{2})*$" },
+    "nonce": {
+      "description": "A u64 written as 0x plus 16 lowercase hex digits (integer value, big-endian notation). On the wire it is little-endian.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{16}$"
+    },
+    "byte": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "spec_ref": {
+      "description": "Comma-separated WIRE_FORMAT.md requirement IDs this vector checks, e.g. \"WIRE-020, WIRE-024\".",
+      "type": "string",
+      "pattern": "^WIRE-[0-9]{3}(, WIRE-[0-9]{3})*$"
+    },
+    "error_kind": { "enum": ["invalid_length", "unknown_version", "unknown_cell_type"] },
+    "error": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "expected_length", "actual_length"],
+          "properties": {
+            "kind": { "const": "invalid_length" },
+            "expected_length": { "const": 1200 },
+            "actual_length": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "enum": ["unknown_version", "unknown_cell_type"] },
+            "value": { "$ref": "#/$defs/byte" }
+          }
+        }
+      ]
+    },
+    "common": {
+      "type": "object",
+      "required": ["id", "kind", "comment", "spec_ref", "flags", "result"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "comment": { "type": "string", "minLength": 1 },
+        "spec_ref": { "$ref": "#/$defs/spec_ref" },
+        "flags": { "type": "array", "items": { "type": "string" } },
+        "result": { "enum": ["valid", "invalid"] }
+      }
+    },
+    "parse_test": {
+      "description": "Decode input_hex. valid: must parse to 'parsed' and re-serialize to the same bytes. invalid: must be rejected with 'error'.",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "if": { "properties": { "result": { "const": "valid" } } },
+          "then": { "required": ["parsed"], "not": { "required": ["error"] } },
+          "else": { "required": ["error"], "not": { "required": ["parsed"] } }
+        }
+      ],
+      "properties": {
+        "id": true,
+        "kind": { "const": "parse" },
+        "comment": true,
+        "spec_ref": true,
+        "flags": true,
+        "result": true,
+        "input_hex": { "$ref": "#/$defs/hex" },
+        "parsed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "cell_type", "reserved_hex", "routing_context_hex", "nonce", "payload_hex"],
+          "properties": {
+            "version": { "$ref": "#/$defs/byte" },
+            "cell_type": { "$ref": "#/$defs/byte" },
+            "reserved_hex": { "type": "string", "pattern": "^[0-9a-f]{4}$" },
+            "routing_context_hex": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "nonce": { "$ref": "#/$defs/nonce" },
+            "payload_hex": { "type": "string", "pattern": "^[0-9a-f]{2344}$" }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      },
+      "required": ["input_hex"],
+      "unevaluatedProperties": false
+    },
+    "build_test": {
+      "description": "Construct a cell from 'build'. Reserved bytes are not an input and must be emitted as zero. valid: output must equal output_hex. invalid: the builder must refuse with 'error'.",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "if": { "properties": { "result": { "const": "valid" } } },
+          "then": { "required": ["output_hex"], "not": { "required": ["error"] } },
+          "else": { "required": ["error"], "not": { "required": ["output_hex"] } }
+        }
+      ],
+      "properties": {
+        "id": true,
+        "kind": { "const": "build" },
+        "comment": true,
+        "spec_ref": true,
+        "flags": true,
+        "result": true,
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "cell_type", "routing_context_hex", "nonce", "payload_hex"],
+          "properties": {
+            "version": { "$ref": "#/$defs/byte" },
+            "cell_type": { "$ref": "#/$defs/byte" },
+            "routing_context_hex": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "nonce": { "$ref": "#/$defs/nonce" },
+            "payload_hex": { "type": "string", "pattern": "^[0-9a-f]{2344}$" }
+          }
+        },
+        "output_hex": { "type": "string", "pattern": "^[0-9a-f]{2400}$" },
+        "error": { "$ref": "#/$defs/error" }
+      },
+      "required": ["build"],
+      "unevaluatedProperties": false
+    }
+  }
+}

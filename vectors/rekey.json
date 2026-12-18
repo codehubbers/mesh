@@ -1,0 +1,1475 @@
+{
+  "$schema": "./schema/rekey.schema.json",
+  "name": "mesh rekey and key epochs, wire-format version 1",
+  "spec": "WIRE_FORMAT.md",
+  "header": [
+    "State-machine conformance vectors for WIRE_FORMAT.md, Rekey and key epochs. Crypto is abstracted away.",
+    "One direction only. role=sender drives the outgoing nonce counter; role=receiver tracks the incoming direction.",
+    "auth_ok is an input: whether the cell would authenticate under the key for its epoch, if the receiver tried. Whether the receiver tries is the aead_key output ('none' means rejected before decryption).",
+    "Nonces are strings '0x' + 16 lowercase hex digits; epoch = nonce >> 16, sequence = nonce & 0xffff. t_ms is a monotonic clock in milliseconds.",
+    "Receiver initial_state: current_epoch with its active key, an empty replay window, no prev_key, no cached next_key.",
+    "Expected 'state' is a projection of the implementation's state after the event; values depend on the choices in 'parameters'."
+  ],
+  "spec_parameters": {
+    "epoch_shift": 16,
+    "messages_per_epoch": 65536,
+    "rekey_interval_ms": 120000,
+    "grace_cap_ms": 10000
+  },
+  "parameters": {
+    "replay_window": 2048,
+    "grace_clock_start": "receiver_commit",
+    "grace_boundary": "expired_at_deadline",
+    "retained_prev_epochs": 1,
+    "next_key_derivation": "lazy",
+    "timer_boundary": "due_at_interval",
+    "timer_restart": "every_epoch_entry",
+    "held_timer_release": "on_peer_authenticated"
+  },
+  "notes": {
+    "ReplayWindowSize": "Verdicts depend on parameters.replay_window: a nonce n is outside the window when highest - n >= replay_window.",
+    "GraceBoundary": "Verdicts depend on parameters.grace_boundary: prev_key is gone at exactly commit time + grace_cap_ms.",
+    "SinglePrevSlot": "Verdicts depend on parameters.retained_prev_epochs = 1: a new transition discards the older prev epoch immediately.",
+    "TimerBoundary": "Verdicts depend on parameters.timer_boundary: the timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
+    "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the peer_authenticated event itself.",
+    "NextKeyCache": "Each eligible next-epoch cell gets one check against the same cached key."
+  },
+  "number_of_tests": 12,
+  "tests": [
+    {
+      "id": "tx-count-trigger",
+      "role": "sender",
+      "required_case": 1,
+      "comment": "Sender two messages before the 2^16 boundary of epoch 3. Sending sequence 0xFFFF triggers Rekey() unconditionally (peer_live is false, the count trigger has no liveness hold) and the next cell is nonce (3 + 1) << 16.",
+      "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 3,
+        "next_seq": 65534,
+        "epoch_started_at_ms": 0,
+        "peer_live": false
+      },
+      "events": [
+        {
+          "event": "send",
+          "t_ms": 1000,
+          "expect": {
+            "emitted_nonce": "0x000000000003fffe",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 65535,
+              "epoch_started_at_ms": 0,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 1001,
+          "comment": "The 2^16-th message of epoch 3 goes out under the epoch-3 key, then Rekey() runs.",
+          "expect": {
+            "emitted_nonce": "0x000000000003ffff",
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 0,
+              "epoch_started_at_ms": 1001,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 1002,
+          "expect": {
+            "emitted_nonce": "0x0000000000040000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 1,
+              "epoch_started_at_ms": 1001,
+              "peer_live": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-count-boundary",
+      "role": "receiver",
+      "required_case": 1,
+      "comment": "Receiver sees the same three cells. The first authenticated epoch-4 cell commits the transition (wire-driven, no local clock); epoch 3 is kept as prev for the grace cap.",
+      "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 3
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 1000,
+          "nonce": "0x000000000003fffe",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x000000000003fffe",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1001,
+          "nonce": "0x000000000003ffff",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x000000000003ffff",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1002,
+          "nonce": "0x0000000000040000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 4,
+              "highest_nonce": "0x0000000000040000",
+              "prev_epoch": 3,
+              "prev_expires_at_ms": 11002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1003,
+          "nonce": "0x0000000000040001",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 4,
+              "highest_nonce": "0x0000000000040001",
+              "prev_epoch": 3,
+              "prev_expires_at_ms": 11002,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-delayed-old-epoch",
+      "role": "receiver",
+      "required_case": 2,
+      "comment": "0x5fffe is reordered behind the first epoch-6 cell. It is checked against epoch 5's replay window, then authenticates under prev_key. A replay of it, or of any earlier epoch-5 cell, is dropped before decryption. A forged in-window epoch-5 cell costs one prev_key check and does not touch the window.",
+      "spec_ref": "WIRE-112, WIRE-114",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 5
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x000000000005fffd",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x000000000005fffd",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1,
+          "nonce": "0x000000000005ffff",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x000000000005ffff",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 2,
+          "nonce": "0x0000000000060000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 50,
+          "nonce": "0x000000000005fffe",
+          "auth_ok": true,
+          "comment": "Delayed epoch-5 cell inside the grace cap.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 60,
+          "nonce": "0x000000000005fffe",
+          "auth_ok": true,
+          "comment": "Replay of the delayed cell: the old window was updated.",
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 70,
+          "nonce": "0x000000000005ffff",
+          "auth_ok": true,
+          "comment": "Replay of a cell accepted before the transition.",
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 80,
+          "nonce": "0x000000000005fffc",
+          "auth_ok": false,
+          "comment": "Forged epoch-5 cell, unseen nonce: passes the window, fails under prev_key.",
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 90,
+          "nonce": "0x000000000005fffc",
+          "auth_ok": true,
+          "comment": "The failed forgery did not mark 0x5fffc.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 10002,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-expired-grace",
+      "role": "receiver",
+      "required_case": 3,
+      "comment": "Transition at t=1000, so epoch 5 may be used until t=11000. An old-epoch cell accepted at t=10000 does not extend the cap. After expiry, prev_key and the old window are gone and epoch-5 cells fail closed as replays before decryption, even though they would authenticate (auth_ok true).",
+      "spec_ref": "WIRE-113, WIRE-115",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 5
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x000000000005fff0",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x000000000005fff0",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1000,
+          "nonce": "0x0000000000060000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 11000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 10000,
+          "nonce": "0x000000000005fff1",
+          "auth_ok": true,
+          "comment": "Accepted 9000 ms after the transition; the deadline stays 11000.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 11000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 11500,
+          "comment": "Grace cap elapsed: prev_key and the epoch-5 window are discarded together.",
+          "expect": {
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 12000,
+          "nonce": "0x000000000005fff2",
+          "auth_ok": true,
+          "comment": "Never-seen epoch-5 nonce that would decrypt: still a replay.",
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 12001,
+          "nonce": "0x000000000005fff1",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-grace-boundary",
+      "role": "receiver",
+      "required_case": null,
+      "comment": "Grace cap boundary. Transition at t=1000 sets the deadline to t=11000. An epoch-5 cell at t=10999 is inside the cap; one at exactly t=11000 is not.",
+      "spec_ref": "WIRE-014, WIRE-112, WIRE-113, WIRE-115",
+      "flags": [
+        "GraceBoundary"
+      ],
+      "initial_state": {
+        "current_epoch": 5
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x000000000005fff0",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x000000000005fff0",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1000,
+          "nonce": "0x0000000000060000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 11000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 10999,
+          "nonce": "0x000000000005fff1",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": 5,
+              "prev_expires_at_ms": 11000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 11000,
+          "nonce": "0x000000000005fff2",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 6,
+              "highest_nonce": "0x0000000000060000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-forged-next-epoch",
+      "role": "receiver",
+      "required_case": 4,
+      "comment": "A forged epoch-10 cell costs exactly one AEAD check under the speculatively derived next_key and changes nothing but the cache. A cell claiming epoch 11 is dropped before decryption. The legitimate cell with the very nonce the attacker used still commits the transition afterwards.",
+      "spec_ref": "WIRE-109, WIRE-110, WIRE-111",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 9
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x0000000000090000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 10,
+          "nonce": "0x00000000000a0000",
+          "auth_ok": false,
+          "comment": "Forgery claiming current_epoch + 1.",
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 10
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 20,
+          "nonce": "0x0000000000090001",
+          "auth_ok": true,
+          "comment": "Epoch 9 traffic is unaffected.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090001",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 10
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 30,
+          "nonce": "0x00000000000b0000",
+          "auth_ok": true,
+          "comment": "current_epoch + 2: dropped before decryption, whatever it would decrypt to.",
+          "expect": {
+            "verdict": "drop_epoch_jump",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090001",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 10
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 40,
+          "nonce": "0x00000000000a0000",
+          "auth_ok": true,
+          "comment": "Genuine first epoch-10 cell. Commit promotes next_key, clearing the cache.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 10,
+              "highest_nonce": "0x00000000000a0000",
+              "prev_epoch": 9,
+              "prev_expires_at_ms": 10040,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-next-key-cache",
+      "role": "receiver",
+      "required_case": null,
+      "comment": "Four failed checks do not suppress the first genuine next-epoch cell. A duplicate still fails the replay check.",
+      "spec_ref": "WIRE-110, WIRE-111",
+      "flags": [
+        "NextKeyCache"
+      ],
+      "initial_state": {
+        "current_epoch": 2
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x0000000000020000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 2,
+              "highest_nonce": "0x0000000000020000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 100,
+          "nonce": "0x0000000000030000",
+          "auth_ok": false,
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 2,
+              "highest_nonce": "0x0000000000020000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 3
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 101,
+          "nonce": "0x0000000000030001",
+          "auth_ok": false,
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 2,
+              "highest_nonce": "0x0000000000020000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 3
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 102,
+          "nonce": "0x0000000000030002",
+          "auth_ok": false,
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 2,
+              "highest_nonce": "0x0000000000020000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 3
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 103,
+          "nonce": "0x0000000000030003",
+          "auth_ok": false,
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 2,
+              "highest_nonce": "0x0000000000020000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 3
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 104,
+          "nonce": "0x0000000000030004",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030004",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1099,
+          "nonce": "0x0000000000030005",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030005",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1100,
+          "nonce": "0x0000000000030006",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030006",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1101,
+          "nonce": "0x0000000000030004",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030006",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-next-key-disposal",
+      "role": "receiver",
+      "required_case": 5,
+      "comment": "The cached next_key is cleared when an epoch commits and on re-handshake. After the epoch-5 commit a new speculative key for epoch 6 is derived from the epoch-5 state. A re-handshake discards everything; a cell claiming the old session's epoch 6 is then a jump, never checked against the stale cache.",
+      "spec_ref": "WIRE-103, WIRE-104",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 4
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x0000000000040000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 4,
+              "highest_nonce": "0x0000000000040000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 10,
+          "nonce": "0x0000000000050000",
+          "auth_ok": false,
+          "comment": "Forgery caches next_key for epoch 5.",
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 4,
+              "highest_nonce": "0x0000000000040000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 5
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 20,
+          "nonce": "0x0000000000050001",
+          "auth_ok": true,
+          "comment": "Commit promotes and clears the cached key.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x0000000000050001",
+              "prev_epoch": 4,
+              "prev_expires_at_ms": 10020,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 30,
+          "nonce": "0x0000000000060000",
+          "auth_ok": false,
+          "comment": "A fresh speculative key for epoch 6 is derived.",
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 5,
+              "highest_nonce": "0x0000000000050001",
+              "prev_epoch": 4,
+              "prev_expires_at_ms": 10020,
+              "next_key_epoch": 6
+            }
+          }
+        },
+        {
+          "event": "rehandshake",
+          "t_ms": 40,
+          "comment": "All directional state discarded; new direction at epoch 0 with a fresh window.",
+          "expect": {
+            "state": {
+              "current_epoch": 0,
+              "highest_nonce": null,
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 50,
+          "nonce": "0x0000000000000000",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 0,
+              "highest_nonce": "0x0000000000000000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 60,
+          "nonce": "0x0000000000060000",
+          "auth_ok": true,
+          "comment": "Old-session epoch 6: no cached key survives to be tried.",
+          "expect": {
+            "verdict": "drop_epoch_jump",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 0,
+              "highest_nonce": "0x0000000000000000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 70,
+          "nonce": "0x0000000000010000",
+          "auth_ok": false,
+          "comment": "Speculative key for epoch 1 of the new session.",
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 0,
+              "highest_nonce": "0x0000000000000000",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-burst-loss-boundary",
+      "role": "receiver",
+      "required_case": 6,
+      "comment": "Cells 0x7fff1..0x7ffff and 0x80000..0x80009 are lost. The first cell that arrives, 0x8000a, identifies epoch 8 by itself and commits; the direction does not stall. Late cells from both epochs are still accepted.",
+      "spec_ref": "WIRE-105, WIRE-108, WIRE-109",
+      "flags": [],
+      "initial_state": {
+        "current_epoch": 7
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x000000000007fff0",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 7,
+              "highest_nonce": "0x000000000007fff0",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 500,
+          "nonce": "0x000000000008000a",
+          "auth_ok": true,
+          "comment": "First cell after a 25-cell burst loss across the 2^16 boundary.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 8,
+              "highest_nonce": "0x000000000008000a",
+              "prev_epoch": 7,
+              "prev_expires_at_ms": 10500,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 501,
+          "nonce": "0x000000000008000b",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 8,
+              "highest_nonce": "0x000000000008000b",
+              "prev_epoch": 7,
+              "prev_expires_at_ms": 10500,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 502,
+          "nonce": "0x0000000000080005",
+          "auth_ok": true,
+          "comment": "Late epoch-8 cell, inside the window.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 8,
+              "highest_nonce": "0x000000000008000b",
+              "prev_epoch": 7,
+              "prev_expires_at_ms": 10500,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 503,
+          "nonce": "0x000000000007fff5",
+          "auth_ok": true,
+          "comment": "Late epoch-7 cell, inside the grace cap.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "prev",
+            "state": {
+              "current_epoch": 8,
+              "highest_nonce": "0x000000000008000b",
+              "prev_epoch": 7,
+              "prev_expires_at_ms": 10500,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tx-outage-liveness-hold",
+      "role": "sender",
+      "required_case": 7,
+      "comment": "Peer liveness is seen in epoch 7, then every cell sent after t=60000 and before t=420000 is lost (three timer intervals) while the sender keeps sending. The timer fires once at t=120000 (advance to 8), then holds at t=240000 and t=360000 because no peer cell has authenticated in epoch 8. When a peer cell authenticates at t=421000 the overdue jump runs at once.",
+      "spec_ref": "WIRE-107, WIRE-109",
+      "flags": [
+        "TimerBoundary",
+        "HeldTimerRelease"
+      ],
+      "initial_state": {
+        "current_epoch": 7,
+        "next_seq": 256,
+        "epoch_started_at_ms": 0,
+        "peer_live": false
+      },
+      "events": [
+        {
+          "event": "peer_authenticated",
+          "t_ms": 10000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 7,
+              "next_seq": 256,
+              "epoch_started_at_ms": 0,
+              "peer_live": true
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 60000,
+          "expect": {
+            "emitted_nonce": "0x0000000000070100",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 7,
+              "next_seq": 257,
+              "epoch_started_at_ms": 0,
+              "peer_live": true
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 110000,
+          "comment": "Outage has begun; this cell is lost.",
+          "expect": {
+            "emitted_nonce": "0x0000000000070101",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 7,
+              "next_seq": 258,
+              "epoch_started_at_ms": 0,
+              "peer_live": true
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "comment": "Timer fires with liveness proven in epoch 7: advance to epoch 8.",
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 0,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 130000,
+          "expect": {
+            "emitted_nonce": "0x0000000000080000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 200000,
+          "expect": {
+            "emitted_nonce": "0x0000000000080001",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 240000,
+          "comment": "Timer due, no peer cell authenticated in epoch 8: hold.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 250000,
+          "expect": {
+            "emitted_nonce": "0x0000000000080002",
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 3,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 360000,
+          "comment": "Still held: drift stays at +1.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 3,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 420000,
+          "comment": "Connectivity is back; this cell arrives.",
+          "expect": {
+            "emitted_nonce": "0x0000000000080003",
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 4,
+              "epoch_started_at_ms": 120000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "peer_authenticated",
+          "t_ms": 421000,
+          "comment": "Liveness resumes: the held jump runs now.",
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 9,
+              "next_seq": 0,
+              "epoch_started_at_ms": 421000,
+              "peer_live": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 422000,
+          "expect": {
+            "emitted_nonce": "0x0000000000090000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 9,
+              "next_seq": 1,
+              "epoch_started_at_ms": 421000,
+              "peer_live": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-outage-recovery",
+      "role": "receiver",
+      "required_case": 7,
+      "comment": "The peer of tx-outage-liveness-hold. Everything from 0x70101 to 0x80002 is lost. The first cell after the outage, 0x80003, is exactly one epoch ahead and commits immediately; no stall until the hourly re-handshake. The next transition replaces the single prev slot, so a late epoch-7 cell is then a replay.",
+      "spec_ref": "WIRE-107, WIRE-109",
+      "flags": [
+        "SinglePrevSlot"
+      ],
+      "initial_state": {
+        "current_epoch": 7
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 60000,
+          "nonce": "0x0000000000070100",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 7,
+              "highest_nonce": "0x0000000000070100",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 420000,
+          "nonce": "0x0000000000080003",
+          "auth_ok": true,
+          "comment": "First cell after a 6-minute outage.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 8,
+              "highest_nonce": "0x0000000000080003",
+              "prev_epoch": 7,
+              "prev_expires_at_ms": 430000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 422000,
+          "nonce": "0x0000000000090000",
+          "auth_ok": true,
+          "comment": "Epoch 7's grace has not run out, but only one previous epoch is kept.",
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "next",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090000",
+              "prev_epoch": 8,
+              "prev_expires_at_ms": 432000,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 423000,
+          "nonce": "0x0000000000070101",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 9,
+              "highest_nonce": "0x0000000000090000",
+              "prev_epoch": 8,
+              "prev_expires_at_ms": 432000,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rx-replay-window",
+      "role": "receiver",
+      "required_case": null,
+      "comment": "Replay window of 2048 nonces inside one epoch. With highest 0x10834, nonce 0x10034 (2048 behind) is outside the window and dropped before decryption; 0x10035 (2047 behind) is inside and accepted once. A failed AEAD check does not mark the window.",
+      "spec_ref": "WIRE-030, WIRE-111",
+      "flags": [
+        "ReplayWindowSize"
+      ],
+      "initial_state": {
+        "current_epoch": 1
+      },
+      "events": [
+        {
+          "event": "cell",
+          "t_ms": 0,
+          "nonce": "0x0000000000010834",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 1,
+          "nonce": "0x0000000000010034",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 2,
+          "nonce": "0x0000000000010035",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 3,
+          "nonce": "0x0000000000010035",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 4,
+          "nonce": "0x0000000000010834",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "drop_replay",
+            "aead_key": "none",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 5,
+          "nonce": "0x0000000000010900",
+          "auth_ok": false,
+          "expect": {
+            "verdict": "drop_auth_fail",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010834",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        },
+        {
+          "event": "cell",
+          "t_ms": 6,
+          "nonce": "0x0000000000010900",
+          "auth_ok": true,
+          "expect": {
+            "verdict": "accept",
+            "aead_key": "current",
+            "state": {
+              "current_epoch": 1,
+              "highest_nonce": "0x0000000000010900",
+              "prev_epoch": null,
+              "prev_expires_at_ms": null,
+              "next_key_epoch": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

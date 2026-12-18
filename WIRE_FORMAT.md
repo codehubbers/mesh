@@ -113,7 +113,7 @@ To avoid receiver-side lockstep and desynchronization under UDP packet loss, eac
 ### Authenticated transition and DoS bounds
 
 - Forward epoch jumps are capped at `current_epoch + 1` (larger jumps are dropped before decryption).
-- The receiver derives `next_key` speculatively, caches it, and rate-limits failed verification attempts against it.
+- Derive `next_key` once on the first eligible cell for the next epoch. Cache it until commit or re-handshake. Each eligible cell gets one authentication attempt against that key regardless of earlier failures. A failed check leaves the replay windows and active epoch unchanged.
 - Directional session state (`current_epoch`, active key, and active replay window) is mutated **only** after AEAD authentication succeeds. A forged future nonce costs at most one cached AEAD check and causes no state change.
 
 ### Previous-key grace window

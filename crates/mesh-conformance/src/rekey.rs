@@ -44,9 +44,6 @@ pub struct Parameters {
     pub grace_boundary: String,
     pub retained_prev_epochs: u64,
     pub next_key_derivation: String,
-    pub next_key_fail_limit: u32,
-    pub next_key_fail_window_ms: u64,
-    pub next_key_fail_window: String,
     pub timer_boundary: String,
     pub timer_restart: String,
     pub held_timer_release: String,
@@ -113,7 +110,6 @@ pub enum Verdict {
     DropReplay,
     DropEpochJump,
     DropAuthFail,
-    DropRateLimited,
 }
 
 /// Which key an AEAD verification was attempted under, if any. `None` means
@@ -150,7 +146,6 @@ pub struct ReceiverStateView {
     pub prev_epoch: Option<u64>,
     pub prev_expires_at_ms: Option<u64>,
     pub next_key_epoch: Option<u64>,
-    pub next_key_failures: u32,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

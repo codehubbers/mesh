@@ -49,7 +49,7 @@ With these two fields, "checked before decryption", "fails closed even if it wou
 
 ### Receiver vectors
 
-`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key`, no cached `next_key` and zero failures.
+`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key`, no cached `next_key`.
 
 | Event | Fields | Expected |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ With these two fields, "checked before decryption", "fails closed even if it wou
 | `tick` | `t_ms` | `state` (time passes, nothing arrives) |
 | `rehandshake` | `t_ms` | `state` (full re-handshake completes) |
 
-Verdicts: `accept`, `drop_replay`, `drop_epoch_jump`, `drop_auth_fail`, `drop_rate_limited`. A cell from an epoch whose grace cap has expired gets `drop_replay`, because the spec says it "fails closed as a replay".
+Verdicts: `accept`, `drop_replay`, `drop_epoch_jump`, `drop_auth_fail`. A cell from an epoch whose grace cap has expired gets `drop_replay`, because the spec says it "fails closed as a replay".
 
 `state` after each event:
 
@@ -68,7 +68,6 @@ Verdicts: `accept`, `drop_replay`, `drop_epoch_jump`, `drop_auth_fail`, `drop_ra
 | `prev_epoch` | Epoch whose `prev_key` and replay window are retained, or `null` |
 | `prev_expires_at_ms` | When they are discarded, or `null` |
 | `next_key_epoch` | Epoch of the cached speculative `next_key`, or `null` |
-| `next_key_failures` | Failed checks against `next_key` in the current rate-limit window |
 
 ### Sender vectors
 
@@ -126,8 +125,8 @@ The spec does not fix the following choices. The vector files declare each one i
 4. **Grace boundary instant.** `prev_key` is gone at `t_ms >= commit + 10000` (`expired_at_deadline`). A cell at exactly the deadline is a replay.
 5. **Number of retained previous epochs.** One (`retained_prev_epochs = 1`). A second transition inside the grace cap discards the older prev epoch at once.
 6. **When `next_key` is derived.** Lazily, on the first cell that claims `current_epoch + 1` (`next_key_derivation = "lazy"`). The key stays cached after a failed check and is cleared on commit or re-handshake. An eager implementation would show a different `next_key_epoch`, but the same verdicts.
-7. **Rate limit on failed `next_key` checks.** At most `next_key_fail_limit = 4` failures per `next_key_fail_window_ms = 1000`. The window is fixed: it opens at the first failure and resets once 1000 ms have passed, or on commit or re-handshake. While the limit is reached, `current_epoch + 1` cells get `drop_rate_limited` before decryption, genuine ones included. Checks against the current and previous keys are not rate-limited.
-8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then come the replay window (current or prev epoch) or the rate limit (next epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
+7. **Repeated failed checks.** The cached key remains available for every eligible cell. See `rx-next-key-cache`.
+8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then come the replay window (current or prev epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
 9. **Timer boundary.** The rekey timer is due when `t_ms - epoch_started_at_ms >= 120000` (`due_at_interval`).
 10. **Timer and liveness scope.** The timer and the `peer_live` flag restart at every epoch entry, whether count-triggered or timer-triggered (`every_epoch_entry`). Liveness observed before entering the epoch does not count.
 11. **When a held timer jump runs.** On the `peer_authenticated` event that restores liveness (`on_peer_authenticated`), not at the next send or tick.
@@ -143,7 +142,6 @@ The spec does not fix the following choices. The vector files declare each one i
 
   The spec's claim that the hold "bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact" therefore holds only for a symmetric outage, and only when an `E + 1` cell is delivered before liveness returns.
 - **"Lockstep" in THREAT_MODEL.md.** Under "Notes on session keys", THREAT_MODEL.md says "Rekey has to happen in lockstep. Both sides must rekey at the same point." WIRE_FORMAT.md, by contrast, makes rekey per-direction and wire-driven, so that receiver-side lockstep is not needed.
-- **The rate limit is also a denial-of-service lever.** An attacker who can inject cells can use up the `next_key` failure budget and delay a genuine epoch transition for one window (shown by `rx-next-key-rate-limit`). The spec does not weigh this trade-off.
 - **Required case 1 says "sending 2^16 messages".** The vectors start the sender at sequence `0xFFFE` instead of emitting 65536 events. This exercises the same boundary.
 - **Required case 5 says stale keys are "never reused".** With crypto abstracted, key identity is not modeled. The vectors show that the cache is empty (`next_key_epoch` is `null`) after a commit and after a re-handshake, and that a cell for the old session's epoch is never checked against a cached key.
 

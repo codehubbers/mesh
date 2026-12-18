@@ -25,8 +25,6 @@ pub enum Reject {
     /// Already accepted, behind the replay window, or from an epoch whose key
     /// is gone.
     Replay,
-    /// Too many recent failures against the next key.
-    RateLimited,
     /// The AEAD tag did not verify.
     AuthFailed,
     /// The next key could not be derived. ChaCha20-Poly1305 never causes this.
@@ -41,7 +39,6 @@ impl core::fmt::Display for Reject {
             Self::ReservedNonce => "nonce 2^64 - 1 is reserved",
             Self::EpochJump => "more than one epoch ahead",
             Self::Replay => "replayed or expired nonce",
-            Self::RateLimited => "next-key checks are rate limited",
             Self::AuthFailed => "authentication failed",
             Self::CipherFailure => "next key derivation failed",
         })
@@ -110,10 +107,6 @@ pub struct ReceiverState {
     pub prev_expires_at: Option<Instant>,
     /// The epoch of the cached next key.
     pub next_key_epoch: Option<u64>,
-    /// Failed checks against it since the rate-limit window opened. Once that
-    /// window has run out the count no longer blocks anything, but it is only
-    /// reset when the next cell claiming the next epoch arrives.
-    pub next_key_failures: u32,
 }
 
 /// One epoch's key together with the replay window that guards it.
@@ -176,8 +169,6 @@ pub(crate) struct Receiver<C> {
     current: Epoch,
     previous: Option<Previous>,
     next: Option<Epoch>,
-    failures: u32,
-    first_failure_at: Option<Instant>,
 }
 
 impl<C: TransportCipher> Receiver<C> {
@@ -212,8 +203,6 @@ impl<C: TransportCipher> Receiver<C> {
             current: Epoch::new(epoch.min(Nonce::MAX_EPOCH), key),
             previous: None,
             next: None,
-            failures: 0,
-            first_failure_at: None,
         }
     }
 
@@ -236,7 +225,7 @@ impl<C: TransportCipher> Receiver<C> {
     ///
     /// On any error the epoch, the keys and the replay windows are what
     /// [`Receiver::tick`] alone would have left. A cell claiming the next epoch
-    /// can additionally cache that epoch's key and count one failure.
+    /// can additionally cache that epoch's key.
     pub(crate) fn open(&mut self, cell: &Cell, now: Instant) -> Result<Opened, Reject> {
         self.tick(now);
 
@@ -279,16 +268,6 @@ impl<C: TransportCipher> Receiver<C> {
 
     /// Tries a cell from the next epoch, and enters that epoch if it is genuine.
     fn open_next(&mut self, nonce: Nonce, cell: &Cell) -> Result<Plaintext, Reject> {
-        if self
-            .first_failure_at
-            .is_some_and(|at| self.now.millis_since(at) >= self.params.next_key_fail_window_ms)
-        {
-            self.clear_failures();
-        }
-        if self.failures >= self.params.next_key_fail_limit {
-            return Err(Reject::RateLimited);
-        }
-
         let mut next = match self.next.take() {
             Some(cached) => cached,
             None => {
@@ -307,21 +286,13 @@ impl<C: TransportCipher> Receiver<C> {
                     epoch: left,
                     expires_at: self.now.plus(self.params.grace_cap_ms),
                 });
-                self.clear_failures();
                 Ok(plaintext)
             }
             Err(reject) => {
                 self.next = Some(next);
-                self.failures = self.failures.saturating_add(1);
-                self.first_failure_at.get_or_insert(self.now);
                 Err(reject)
             }
         }
-    }
-
-    fn clear_failures(&mut self) {
-        self.failures = 0;
-        self.first_failure_at = None;
     }
 }
 
@@ -335,7 +306,6 @@ impl<C> Receiver<C> {
             prev_epoch: previous.map(|previous| previous.epoch.number),
             prev_expires_at: previous.map(|previous| previous.expires_at),
             next_key_epoch: self.next.as_ref().map(|next| next.number),
-            next_key_failures: self.failures,
         }
     }
 }

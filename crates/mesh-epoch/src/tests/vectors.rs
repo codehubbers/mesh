@@ -20,11 +20,6 @@ fn production_rekey_vectors() {
     assert_eq!(file.spec_parameters.rekey_interval_ms, p.rekey_interval_ms);
     assert_eq!(file.spec_parameters.grace_cap_ms, p.grace_cap_ms);
     assert_eq!(file.parameters.replay_window, REPLAY_WINDOW);
-    assert_eq!(file.parameters.next_key_fail_limit, p.next_key_fail_limit);
-    assert_eq!(
-        file.parameters.next_key_fail_window_ms,
-        p.next_key_fail_window_ms
-    );
     for case in file.tests {
         match case {
             Test::Receiver {
@@ -85,7 +80,6 @@ fn receive(id: &str, epoch: u64, events: std::vec::Vec<ReceiverEvent>) {
                     Err(Reject::Replay) => Verdict::DropReplay,
                     Err(Reject::EpochJump) => Verdict::DropEpochJump,
                     Err(Reject::AuthFailed) => Verdict::DropAuthFail,
-                    Err(Reject::RateLimited) => Verdict::DropRateLimited,
                     Err(e) => panic!("{id} event {i}: {e:?}"),
                 };
                 let slot = match probe.calls.open.get() - before {
@@ -111,7 +105,6 @@ fn receive(id: &str, epoch: u64, events: std::vec::Vec<ReceiverEvent>) {
                 prev_epoch: s.prev_epoch,
                 prev_expires_at_ms: s.prev_expires_at.map(Instant::as_millis),
                 next_key_epoch: s.next_key_epoch,
-                next_key_failures: s.next_key_failures,
             },
             expected,
             "{id} event {i}"

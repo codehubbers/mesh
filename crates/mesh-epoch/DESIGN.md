@@ -64,15 +64,13 @@ This is the whole path through `Receiver::open`, after the checks on cell type, 
 flowchart TD
     A["cell arrives"] --> B{"which epoch does<br/>the nonce claim?"}
     B -->|"more than one ahead"| X1["drop: EpochJump"]
-    B -->|"next"| C{"too many recent<br/>failures?"}
-    C -->|"yes"| X2["drop: RateLimited"]
-    C -->|"no"| D["derive the next key if<br/>not cached, then verify"]
+    B -->|"next"| D["derive the next key if<br/>not cached, then verify"]
     B -->|"current"| E{"seen before, or<br/>behind the window?"}
     B -->|"previous, inside grace"| E
     B -->|"anything older"| X3["drop: Replay"]
     E -->|"yes"| X3
     E -->|"no"| F["verify with that epoch's key"]
-    D -->|"tag fails"| X4["drop: AuthFailed<br/>count one failure"]
+    D -->|"tag fails"| X4["drop: AuthFailed"]
     F -->|"tag fails"| X5["drop: AuthFailed"]
     D -->|"tag verifies"| G["commit: next becomes current,<br/>current becomes previous"]
     F -->|"tag verifies"| H["record the nonce"]
@@ -112,7 +110,7 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 | Attack or Network Fault | What Breaks Without Defense | Enforced Invariant | Exact Rust Symbol (file:item) | Deterministic Test (test_fn) |
 | --- | --- | --- | --- | --- |
 | Cells lost across a key change | Receiver stays on the old key | The first genuine cell of the next epoch moves it | `src/receiver.rs:Receiver::open_next` | `vector_6_cross_boundary_burst_loss` |
-| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. At most 4 failed checks per window, one derivation | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
+| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. One check per eligible cell, one derivation per epoch | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
 | Forged cell, further ahead | Unbounded key derivation | Dropped before the cipher | `src/receiver.rs:Receiver::open` | `vector_4_forged_future_epoch` |
 | Replay in the current epoch | Data delivered twice | Dropped before decryption | `src/replay.rs:ReplayWindow::check` | `replay_window_edge`, `ring_matches_a_set_model` |
 | Replay of an old-epoch cell | Delivered again after the key change | The old window is kept, checked and updated | `src/receiver.rs:Epoch::open` | `vector_2_delayed_in_window_cell` |
@@ -132,15 +130,14 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 
 The spec has these today, and the crate follows it as written. A `known_gap` test shows each one.
 
-**A sender can get two epochs ahead.** The receiver accepts only one epoch forward, so it drops everything in that direction. It recovers if a late cell from the skipped epoch arrives. If none does, or none was ever sent, the direction stays down until the next re-handshake. The tests show five ways to get there:
+**A sender can get two epochs ahead.** The receiver accepts only one epoch forward, so it drops everything in that direction. It recovers if a late cell from the skipped epoch arrives. If none does, or none was ever sent, the direction stays down until the next re-handshake. The tests show four ways to get there:
 
 - A whole epoch of cells is lost. The count trigger does not wait for the peer.
 - An outage ends with the peer's cell arriving before ours.
 - Only one direction loses cells.
 - **One side only receives for two rekey intervals.** Nothing has to be lost. Every cell it receives proves the peer is alive, so its timer fires at 2 and 4 minutes. Its first cell after that is in epoch 2, and the peer is still waiting in epoch 0.
-- A forger blocks the epoch change. The session id is readable, so anyone on the path can send forged next-epoch cells. Four at the start of each one-second window use up the rate limit, and genuine next-epoch cells are dropped with the rest. If that lasts until the sender's next rekey, the direction stays down even after the forger stops.
 
-The [epoch model](../../model/FINDINGS.md) found the first three and the last, as F1 to F4. WIRE_FORMAT.md lists all five under its open questions, with candidate fixes.
+The [epoch model](../../model/FINDINGS.md) found the first three, as F1 to F3. WIRE_FORMAT.md lists all four under its open questions, with a candidate fix.
 
 ## Where the spec is silent
 
@@ -152,7 +149,6 @@ These are choices, not settled rules. Where the [conformance vectors](../../vect
 | When does the grace cap run? | From the receiver's commit. At exactly 10 seconds the key no longer opens anything |
 | How many old epochs are kept? | One. A second commit inside 10 seconds drops the older key early |
 | Is a late cell recorded in the old window? | Yes. Otherwise it could be replayed until the cap |
-| What is the rate limit? | 4 failures per one-second window, counted from the first failure |
 | When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as a peer cell authenticates |
 | Does a count rekey restart the timer and clear liveness? | Yes, entering any epoch does |
 | Does finishing the handshake count as hearing the peer? | No, unless the caller says so |

@@ -150,3 +150,10 @@ The spec does not fix the following choices. The vector files declare each one i
 ## Author
 
 d3vn0mi
+
+### Running the implementation checks
+
+Run `cargo test -p mesh-epoch production_rekey_vectors` for the production
+sender and receiver, or `cargo test --workspace` for both the implementation
+and the independent reference model. They share the vector format. Only the
+unit tests can initialize a production machine in the middle of an epoch.

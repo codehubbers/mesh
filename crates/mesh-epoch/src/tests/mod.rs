@@ -7,6 +7,7 @@
 mod adversarial;
 mod known_answers;
 mod required_vectors;
+mod vectors;
 
 use std::cell::Cell as Counter;
 use std::rc::Rc;

@@ -187,23 +187,13 @@ fn vector_4_forged_future_epoch() {
     assert_eq!(receiver.state(), before);
 
     // One ahead costs one check each, and one derivation between them.
-    for failures in 1..=Params::V1.next_key_fail_limit {
+    for failures in 1..=16 {
         let cell = forged(nonce(4, 0));
         assert_eq!(receiver.open(&cell, at(1)).unwrap_err(), Reject::AuthFailed);
         assert_eq!(cipher.calls.open.get(), 1 + failures);
-        assert_eq!(receiver.state().next_key_failures, failures);
     }
     assert_eq!(cipher.calls.rekey.get(), 1);
 
-    // Past the limit it costs nothing.
-    for _ in 0..1000 {
-        let cell = forged(nonce(4, 0));
-        assert_eq!(
-            receiver.open(&cell, at(2)).unwrap_err(),
-            Reject::RateLimited
-        );
-    }
-    assert_eq!(cipher.calls.open.get(), 1 + Params::V1.next_key_fail_limit);
     assert_eq!(receiver.state().current_epoch, before.current_epoch);
     assert_eq!(receiver.state().highest_nonce, before.highest_nonce);
 
@@ -222,7 +212,6 @@ fn vector_5_stale_cached_key_disposal() {
     // Commit: the cached key becomes the active one and the cache is empty.
     open(&mut receiver, &cell(nonce(4, 0)), 1).unwrap();
     assert_eq!(receiver.state().next_key_epoch, None);
-    assert_eq!(receiver.state().next_key_failures, 0);
 
     // The next epoch derives a new key instead of reusing that one.
     open(&mut receiver, &cell(nonce(5, 0)), 2).unwrap();
@@ -305,8 +294,6 @@ fn version_1_parameters() {
     assert_eq!(Params::V1.grace_cap_ms, 10 * 1000);
     // Not in the spec. These are the values the vectors in #34 declare.
     assert_eq!(REPLAY_WINDOW, 2048);
-    assert_eq!(Params::V1.next_key_fail_limit, 4);
-    assert_eq!(Params::V1.next_key_fail_window_ms, 1000);
 }
 
 /// Liveness has to be shown in the epoch the sender is in. A peer cell from
@@ -427,27 +414,18 @@ fn a_second_commit_inside_the_grace_cap_drops_the_older_key() {
 }
 
 #[test]
-fn rate_limit_delays_a_genuine_transition_by_one_window() {
-    let window = Params::V1.next_key_fail_window_ms;
-    let genuine = cell(nonce(4, 0));
-    let mut receiver = receiver_at(3);
-    for now in 50..50 + u64::from(Params::V1.next_key_fail_limit) {
-        open(&mut receiver, &forged(nonce(4, 0)), now).unwrap_err();
+fn genuine_transition_survives_repeated_failed_checks() {
+    let mut rx = receiver_at(3);
+    let n = nonce(4, 0);
+    for now in 0..32 {
+        assert_eq!(open(&mut rx, &forged(n), now), Err(Reject::AuthFailed));
     }
-    // The spec asks for this limit, and this is its price: while it is
-    // reached, a genuine cell is dropped too.
-    assert_eq!(
-        open(&mut receiver, &genuine, 50 + window - 1),
-        Err(Reject::RateLimited)
-    );
-    assert_eq!(
-        open(&mut receiver, &genuine, 50 + window),
-        Ok(KeySlot::Next)
-    );
+    assert_eq!(open(&mut rx, &cell(n), 32), Ok(KeySlot::Next));
+    assert_eq!(open(&mut rx, &cell(n), 33), Err(Reject::Replay));
 }
 
 // The `known_gap` tests show behavior nobody wants, but that follows from
-// WIRE_FORMAT.md as written. F1 to F4 are the numbers the epoch model in #33
+// WIRE_FORMAT.md as written. F1 to F3 are the numbers the epoch model in #33
 // gives them. If the spec gains a rule that prevents them, these tests should
 // change with it.
 
@@ -546,38 +524,6 @@ fn a_late_cell_from_the_skipped_epoch_recovers_the_direction() {
         Ok(KeySlot::Next)
     );
     assert_eq!(open(&mut receiver, &ahead, 2), Ok(KeySlot::Next));
-}
-
-/// F4: a forger who gets in first in every rate-limit window keeps the
-/// receiver in its epoch. Once the sender's next rekey is due, the damage
-/// outlasts the forger.
-#[test]
-fn known_gap_a_steady_forger_strands_the_direction() {
-    let mut sender = sender_from(nonce(3, u16::MAX));
-    let mut receiver = receiver_at(3);
-    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
-    sender.on_peer_authenticated(at(0)).unwrap();
-
-    // No cell is lost from here on, yet none of epoch 4 gets through.
-    let window = Params::V1.next_key_fail_window_ms as usize;
-    for now in (0..INTERVAL).step_by(window) {
-        for _ in 0..Params::V1.next_key_fail_limit {
-            open(&mut receiver, &forged(nonce(4, 0)), now).unwrap_err();
-        }
-        let genuine = sender.seal(&pattern(), at(now + 1)).unwrap();
-        assert_eq!(
-            open(&mut receiver, &genuine, now + 1),
-            Err(Reject::RateLimited)
-        );
-    }
-
-    // The forger stops, but the sender has moved on to epoch 5.
-    let stranded = sender.seal(&pattern(), at(INTERVAL)).unwrap();
-    assert_eq!(stranded.nonce(), nonce(5, 0).as_u64());
-    assert_eq!(
-        open(&mut receiver, &stranded, INTERVAL),
-        Err(Reject::EpochJump)
-    );
 }
 
 #[test]

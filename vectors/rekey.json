@@ -7,7 +7,7 @@
     "One direction only. role=sender drives the outgoing nonce counter; role=receiver tracks the incoming direction.",
     "auth_ok is an input: whether the cell would authenticate under the key for its epoch, if the receiver tried. Whether the receiver tries is the aead_key output ('none' means rejected before decryption).",
     "Nonces are strings '0x' + 16 lowercase hex digits; epoch = nonce >> 16, sequence = nonce & 0xffff. t_ms is a monotonic clock in milliseconds.",
-    "Receiver initial_state: current_epoch with its active key, an empty replay window, no prev_key, no cached next_key, zero failures.",
+    "Receiver initial_state: current_epoch with its active key, an empty replay window, no prev_key, no cached next_key.",
     "Expected 'state' is a projection of the implementation's state after the event; values depend on the choices in 'parameters'."
   ],
   "spec_parameters": {
@@ -22,9 +22,6 @@
     "grace_boundary": "expired_at_deadline",
     "retained_prev_epochs": 1,
     "next_key_derivation": "lazy",
-    "next_key_fail_limit": 4,
-    "next_key_fail_window_ms": 1000,
-    "next_key_fail_window": "fixed_from_first_failure",
     "timer_boundary": "due_at_interval",
     "timer_restart": "every_epoch_entry",
     "held_timer_release": "on_peer_authenticated"
@@ -32,10 +29,10 @@
   "notes": {
     "ReplayWindowSize": "Verdicts depend on parameters.replay_window: a nonce n is outside the window when highest - n >= replay_window.",
     "GraceBoundary": "Verdicts depend on parameters.grace_boundary: prev_key is gone at exactly commit time + grace_cap_ms.",
-    "NextKeyRateLimit": "Verdicts depend on parameters.next_key_fail_limit, next_key_fail_window_ms and next_key_fail_window.",
     "SinglePrevSlot": "Verdicts depend on parameters.retained_prev_epochs = 1: a new transition discards the older prev epoch immediately.",
     "TimerBoundary": "Verdicts depend on parameters.timer_boundary: the timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
-    "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the peer_authenticated event itself."
+    "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the peer_authenticated event itself.",
+    "NextKeyCache": "Each eligible next-epoch cell gets one check against the same cached key."
   },
   "number_of_tests": 12,
   "tests": [
@@ -125,8 +122,7 @@
               "highest_nonce": "0x000000000003fffe",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -143,8 +139,7 @@
               "highest_nonce": "0x000000000003ffff",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -161,8 +156,7 @@
               "highest_nonce": "0x0000000000040000",
               "prev_epoch": 3,
               "prev_expires_at_ms": 11002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -179,8 +173,7 @@
               "highest_nonce": "0x0000000000040001",
               "prev_epoch": 3,
               "prev_expires_at_ms": 11002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -210,8 +203,7 @@
               "highest_nonce": "0x000000000005fffd",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -228,8 +220,7 @@
               "highest_nonce": "0x000000000005ffff",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -246,8 +237,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -265,8 +255,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -284,8 +273,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -303,8 +291,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -322,8 +309,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -341,8 +327,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 10002,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -372,8 +357,7 @@
               "highest_nonce": "0x000000000005fff0",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -390,8 +374,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 11000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -409,8 +392,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 11000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -424,8 +406,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -443,8 +424,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -461,8 +441,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -494,8 +473,7 @@
               "highest_nonce": "0x000000000005fff0",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -512,8 +490,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 11000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -530,8 +507,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": 5,
               "prev_expires_at_ms": 11000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -548,8 +524,7 @@
               "highest_nonce": "0x0000000000060000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -559,7 +534,7 @@
       "id": "rx-forged-next-epoch",
       "role": "receiver",
       "required_case": 4,
-      "comment": "A forged epoch-10 cell costs exactly one AEAD check under the speculatively derived next_key and changes nothing but the cache and the failure count. A cell claiming epoch 11 is dropped before decryption. The legitimate cell with the very nonce the attacker used still commits the transition afterwards.",
+      "comment": "A forged epoch-10 cell costs exactly one AEAD check under the speculatively derived next_key and changes nothing but the cache. A cell claiming epoch 11 is dropped before decryption. The legitimate cell with the very nonce the attacker used still commits the transition afterwards.",
       "spec_ref": "WIRE-109, WIRE-110, WIRE-111",
       "flags": [],
       "initial_state": {
@@ -579,8 +554,7 @@
               "highest_nonce": "0x0000000000090000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -598,8 +572,7 @@
               "highest_nonce": "0x0000000000090000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 10,
-              "next_key_failures": 1
+              "next_key_epoch": 10
             }
           }
         },
@@ -617,8 +590,7 @@
               "highest_nonce": "0x0000000000090001",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 10,
-              "next_key_failures": 1
+              "next_key_epoch": 10
             }
           }
         },
@@ -636,8 +608,7 @@
               "highest_nonce": "0x0000000000090001",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 10,
-              "next_key_failures": 1
+              "next_key_epoch": 10
             }
           }
         },
@@ -646,7 +617,7 @@
           "t_ms": 40,
           "nonce": "0x00000000000a0000",
           "auth_ok": true,
-          "comment": "Genuine first epoch-10 cell. Commit promotes next_key, clearing the cache and the failure count.",
+          "comment": "Genuine first epoch-10 cell. Commit promotes next_key, clearing the cache.",
           "expect": {
             "verdict": "accept",
             "aead_key": "next",
@@ -655,21 +626,20 @@
               "highest_nonce": "0x00000000000a0000",
               "prev_epoch": 9,
               "prev_expires_at_ms": 10040,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
       ]
     },
     {
-      "id": "rx-next-key-rate-limit",
+      "id": "rx-next-key-cache",
       "role": "receiver",
       "required_case": null,
-      "comment": "Failed verifications against the cached next_key are rate-limited: at most 4 failures in a fixed 1000 ms window that opens at the first failure. While limited, epoch + 1 cells are dropped before decryption, including genuine ones (the cost of the limit). Rate-limited cells are not marked in any window.",
+      "comment": "Four failed checks do not suppress the first genuine next-epoch cell. A duplicate still fails the replay check.",
       "spec_ref": "WIRE-110, WIRE-111",
       "flags": [
-        "NextKeyRateLimit"
+        "NextKeyCache"
       ],
       "initial_state": {
         "current_epoch": 2
@@ -688,8 +658,7 @@
               "highest_nonce": "0x0000000000020000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -706,8 +675,7 @@
               "highest_nonce": "0x0000000000020000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 1
+              "next_key_epoch": 3
             }
           }
         },
@@ -724,8 +692,7 @@
               "highest_nonce": "0x0000000000020000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 2
+              "next_key_epoch": 3
             }
           }
         },
@@ -742,8 +709,7 @@
               "highest_nonce": "0x0000000000020000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 3
+              "next_key_epoch": 3
             }
           }
         },
@@ -760,8 +726,7 @@
               "highest_nonce": "0x0000000000020000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 4
+              "next_key_epoch": 3
             }
           }
         },
@@ -770,17 +735,15 @@
           "t_ms": 104,
           "nonce": "0x0000000000030004",
           "auth_ok": true,
-          "comment": "Limit reached: no AEAD check, even for a genuine cell.",
           "expect": {
-            "verdict": "drop_rate_limited",
-            "aead_key": "none",
+            "verdict": "accept",
+            "aead_key": "next",
             "state": {
-              "current_epoch": 2,
-              "highest_nonce": "0x0000000000020000",
-              "prev_epoch": null,
-              "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 4
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030004",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
             }
           }
         },
@@ -789,17 +752,15 @@
           "t_ms": 1099,
           "nonce": "0x0000000000030005",
           "auth_ok": true,
-          "comment": "999 ms after the first failure: window still open.",
           "expect": {
-            "verdict": "drop_rate_limited",
-            "aead_key": "none",
+            "verdict": "accept",
+            "aead_key": "current",
             "state": {
-              "current_epoch": 2,
-              "highest_nonce": "0x0000000000020000",
-              "prev_epoch": null,
-              "prev_expires_at_ms": null,
-              "next_key_epoch": 3,
-              "next_key_failures": 4
+              "current_epoch": 3,
+              "highest_nonce": "0x0000000000030005",
+              "prev_epoch": 2,
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
             }
           }
         },
@@ -808,17 +769,15 @@
           "t_ms": 1100,
           "nonce": "0x0000000000030006",
           "auth_ok": true,
-          "comment": "1000 ms after the first failure the window resets; the genuine cell commits.",
           "expect": {
             "verdict": "accept",
-            "aead_key": "next",
+            "aead_key": "current",
             "state": {
               "current_epoch": 3,
               "highest_nonce": "0x0000000000030006",
               "prev_epoch": 2,
-              "prev_expires_at_ms": 11100,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
             }
           }
         },
@@ -827,17 +786,15 @@
           "t_ms": 1101,
           "nonce": "0x0000000000030004",
           "auth_ok": true,
-          "comment": "0x30004 was dropped unmarked earlier, so it is new to the epoch-3 window.",
           "expect": {
-            "verdict": "accept",
-            "aead_key": "current",
+            "verdict": "drop_replay",
+            "aead_key": "none",
             "state": {
               "current_epoch": 3,
               "highest_nonce": "0x0000000000030006",
               "prev_epoch": 2,
-              "prev_expires_at_ms": 11100,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "prev_expires_at_ms": 10104,
+              "next_key_epoch": null
             }
           }
         }
@@ -867,8 +824,7 @@
               "highest_nonce": "0x0000000000040000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -886,8 +842,7 @@
               "highest_nonce": "0x0000000000040000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 5,
-              "next_key_failures": 1
+              "next_key_epoch": 5
             }
           }
         },
@@ -905,8 +860,7 @@
               "highest_nonce": "0x0000000000050001",
               "prev_epoch": 4,
               "prev_expires_at_ms": 10020,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -924,8 +878,7 @@
               "highest_nonce": "0x0000000000050001",
               "prev_epoch": 4,
               "prev_expires_at_ms": 10020,
-              "next_key_epoch": 6,
-              "next_key_failures": 1
+              "next_key_epoch": 6
             }
           }
         },
@@ -939,8 +892,7 @@
               "highest_nonce": null,
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -957,8 +909,7 @@
               "highest_nonce": "0x0000000000000000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -976,8 +927,7 @@
               "highest_nonce": "0x0000000000000000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -995,8 +945,7 @@
               "highest_nonce": "0x0000000000000000",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": 1,
-              "next_key_failures": 1
+              "next_key_epoch": 1
             }
           }
         }
@@ -1026,8 +975,7 @@
               "highest_nonce": "0x000000000007fff0",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1045,8 +993,7 @@
               "highest_nonce": "0x000000000008000a",
               "prev_epoch": 7,
               "prev_expires_at_ms": 10500,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1063,8 +1010,7 @@
               "highest_nonce": "0x000000000008000b",
               "prev_epoch": 7,
               "prev_expires_at_ms": 10500,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1082,8 +1028,7 @@
               "highest_nonce": "0x000000000008000b",
               "prev_epoch": 7,
               "prev_expires_at_ms": 10500,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1101,8 +1046,7 @@
               "highest_nonce": "0x000000000008000b",
               "prev_epoch": 7,
               "prev_expires_at_ms": 10500,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -1334,8 +1278,7 @@
               "highest_nonce": "0x0000000000070100",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1353,8 +1296,7 @@
               "highest_nonce": "0x0000000000080003",
               "prev_epoch": 7,
               "prev_expires_at_ms": 430000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1372,8 +1314,7 @@
               "highest_nonce": "0x0000000000090000",
               "prev_epoch": 8,
               "prev_expires_at_ms": 432000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1390,8 +1331,7 @@
               "highest_nonce": "0x0000000000090000",
               "prev_epoch": 8,
               "prev_expires_at_ms": 432000,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }
@@ -1423,8 +1363,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1441,8 +1380,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1459,8 +1397,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1477,8 +1414,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1495,8 +1431,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1513,8 +1448,7 @@
               "highest_nonce": "0x0000000000010834",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         },
@@ -1531,8 +1465,7 @@
               "highest_nonce": "0x0000000000010900",
               "prev_epoch": null,
               "prev_expires_at_ms": null,
-              "next_key_epoch": null,
-              "next_key_failures": 0
+              "next_key_epoch": null
             }
           }
         }

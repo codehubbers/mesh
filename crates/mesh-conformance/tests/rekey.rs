@@ -60,8 +60,6 @@ struct Receiver {
     window: ReplayWindow,
     prev: Option<PrevEpoch>,
     next_key_epoch: Option<u64>,
-    next_key_failures: u32,
-    fail_window_start_ms: Option<u64>,
 }
 
 impl Receiver {
@@ -73,8 +71,6 @@ impl Receiver {
             window: ReplayWindow::default(),
             prev: None,
             next_key_epoch: None,
-            next_key_failures: 0,
-            fail_window_start_ms: None,
         }
     }
 
@@ -107,24 +103,10 @@ impl Receiver {
         }
 
         if epoch == current + 1 {
-            // "The receiver derives next_key speculatively, caches it, and
-            // rate-limits failed verification attempts against it."
-            if self
-                .fail_window_start_ms
-                .is_some_and(|start| t_ms - start >= self.params.next_key_fail_window_ms)
-            {
-                self.next_key_failures = 0;
-                self.fail_window_start_ms = None;
-            }
-            if self.next_key_failures >= self.params.next_key_fail_limit {
-                return (Verdict::DropRateLimited, AeadKey::None);
-            }
             self.next_key_epoch = Some(epoch);
             if !auth_ok {
                 // "A forged future nonce costs at most one cached AEAD check
                 // and causes no state change."
-                self.next_key_failures += 1;
-                self.fail_window_start_ms.get_or_insert(t_ms);
                 return (Verdict::DropAuthFail, AeadKey::Next);
             }
             // "incoming epoch transitions are strictly wire-driven by the
@@ -143,8 +125,6 @@ impl Receiver {
             // direction commits an epoch transition (promoting it to the
             // active key)".
             self.next_key_epoch = None;
-            self.next_key_failures = 0;
-            self.fail_window_start_ms = None;
             return (Verdict::Accept, AeadKey::Next);
         }
 
@@ -188,7 +168,6 @@ impl Receiver {
             prev_epoch: self.prev.as_ref().map(|p| p.epoch),
             prev_expires_at_ms: self.prev.as_ref().map(|p| p.expires_at_ms),
             next_key_epoch: self.next_key_epoch,
-            next_key_failures: self.next_key_failures,
         }
     }
 }
@@ -336,13 +315,10 @@ fn spec_parameters_match_wire_format_v1() {
 fn declared_gap_choices_are_the_ones_the_reference_implements() {
     let p = load().parameters;
     assert!(p.replay_window > 0);
-    assert!(p.next_key_fail_limit > 0);
-    assert!(p.next_key_fail_window_ms > 0);
     assert_eq!(p.grace_clock_start, "receiver_commit");
     assert_eq!(p.grace_boundary, "expired_at_deadline");
     assert_eq!(p.retained_prev_epochs, 1);
     assert_eq!(p.next_key_derivation, "lazy");
-    assert_eq!(p.next_key_fail_window, "fixed_from_first_failure");
     assert_eq!(p.timer_boundary, "due_at_interval");
     assert_eq!(p.timer_restart, "every_epoch_entry");
     assert_eq!(p.held_timer_release, "on_peer_authenticated");

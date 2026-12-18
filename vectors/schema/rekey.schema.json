@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/codehubbers/mesh/vectors/schema/rekey.schema.json",
+  "title": "mesh rekey and key epoch state-machine conformance vectors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "name", "spec", "header", "spec_parameters", "parameters", "notes", "number_of_tests", "tests"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string" },
+    "spec": { "const": "WIRE_FORMAT.md" },
+    "header": { "type": "array", "items": { "type": "string" } },
+    "spec_parameters": {
+      "description": "Values stated by WIRE_FORMAT.md version 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["epoch_shift", "messages_per_epoch", "rekey_interval_ms", "grace_cap_ms"],
+      "properties": {
+        "epoch_shift": { "const": 16 },
+        "messages_per_epoch": { "const": 65536 },
+        "rekey_interval_ms": { "const": 120000 },
+        "grace_cap_ms": { "const": 10000 }
+      }
+    },
+    "parameters": {
+      "description": "Choices the spec leaves open. The vectors are relative to these. See vectors/README.md, Spec gaps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "replay_window", "grace_clock_start", "grace_boundary", "retained_prev_epochs", "next_key_derivation",
+        "timer_boundary", "timer_restart",
+        "held_timer_release"
+      ],
+      "properties": {
+        "replay_window": {
+          "description": "Window size in nonces, per epoch. A nonce n is outside the window when highest - n >= replay_window.",
+          "type": "integer", "minimum": 1
+        },
+        "grace_clock_start": {
+          "description": "The grace cap counts from the receiver's commit of the new epoch.",
+          "const": "receiver_commit"
+        },
+        "grace_boundary": {
+          "description": "prev_key is gone at t_ms >= commit time + grace_cap_ms.",
+          "const": "expired_at_deadline"
+        },
+        "retained_prev_epochs": {
+          "description": "How many previous epochs are kept. A new commit discards an older prev at once.",
+          "const": 1
+        },
+        "next_key_derivation": {
+          "description": "next_key is derived on the first cell that claims current_epoch + 1 and passes the pre-decryption checks; it stays cached after a failed check.",
+          "const": "lazy"
+        },
+        "timer_boundary": {
+          "description": "The rekey timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
+          "const": "due_at_interval"
+        },
+        "timer_restart": {
+          "description": "The timer and the epoch acknowledgement flag restart at every epoch entry, count-triggered or timer-triggered.",
+          "const": "every_epoch_entry"
+        },
+        "held_timer_release": {
+          "description": "A held timer jump runs during the epoch_ack event for the current epoch.",
+          "const": "on_epoch_ack"
+        }
+      }
+    },
+    "notes": {
+      "description": "Explanation of every flag used by a test.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "number_of_tests": { "type": "integer", "minimum": 0 },
+    "tests": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/receiver_test" }, { "$ref": "#/$defs/sender_test" }] }
+    }
+  },
+  "$defs": {
+    "nonce": {
+      "description": "A u64 written as 0x plus 16 lowercase hex digits. epoch = nonce >> 16, sequence = nonce & 0xffff.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{16}$"
+    },
+    "epoch": { "type": "integer", "minimum": 0, "maximum": 281474976710655 },
+    "t_ms": { "type": "integer", "minimum": 0 },
+    "comment": { "type": "string", "minLength": 1 },
+    "spec_ref": {
+      "description": "Comma-separated WIRE_FORMAT.md requirement IDs this vector checks, e.g. \"WIRE-105, WIRE-106\".",
+      "type": "string",
+      "pattern": "^WIRE-[0-9]{3}(, WIRE-[0-9]{3})*$"
+    },
+    "common": {
+      "required": ["id", "role", "required_case", "comment", "spec_ref", "flags", "initial_state", "events"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "required_case": {
+          "description": "Number of the WIRE_FORMAT.md 'Required test vectors' item this vector covers, or null for an extra vector.",
+          "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 7 }, { "type": "null" }]
+        },
+        "comment": { "$ref": "#/$defs/comment" },
+        "spec_ref": { "$ref": "#/$defs/spec_ref" },
+        "flags": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "receiver_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current_epoch", "highest_nonce", "prev_epoch", "prev_expires_at_ms", "next_key_epoch"],
+      "properties": {
+        "current_epoch": { "$ref": "#/$defs/epoch" },
+        "highest_nonce": {
+          "description": "Highest nonce accepted in the active epoch's replay window, or null if none yet.",
+          "oneOf": [{ "$ref": "#/$defs/nonce" }, { "type": "null" }]
+        },
+        "prev_epoch": {
+          "description": "Epoch whose prev_key and replay window are retained, or null.",
+          "oneOf": [{ "$ref": "#/$defs/epoch" }, { "type": "null" }]
+        },
+        "prev_expires_at_ms": { "oneOf": [{ "$ref": "#/$defs/t_ms" }, { "type": "null" }] },
+        "next_key_epoch": {
+          "description": "Epoch of the cached speculative next_key, or null if none is cached.",
+          "oneOf": [{ "$ref": "#/$defs/epoch" }, { "type": "null" }]
+        }
+      }
+    },
+    "receiver_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event", "t_ms", "nonce", "auth_ok", "expect"],
+          "properties": {
+            "event": { "const": "cell" },
+            "t_ms": { "$ref": "#/$defs/t_ms" },
+            "nonce": { "$ref": "#/$defs/nonce" },
+            "auth_ok": {
+              "description": "Whether this cell would authenticate under the key for its epoch, if the receiver tried.",
+              "type": "boolean"
+            },
+            "comment": { "$ref": "#/$defs/comment" },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["verdict", "aead_key", "state"],
+              "properties": {
+                "verdict": { "enum": ["accept", "drop_replay", "drop_epoch_jump", "drop_auth_fail"] },
+                "aead_key": {
+                  "description": "Key the single AEAD check used; 'none' means the cell was rejected before decryption.",
+                  "enum": ["none", "current", "prev", "next"]
+                },
+                "state": { "$ref": "#/$defs/receiver_state" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event", "t_ms", "expect"],
+          "properties": {
+            "event": { "enum": ["tick", "rehandshake"] },
+            "t_ms": { "$ref": "#/$defs/t_ms" },
+            "comment": { "$ref": "#/$defs/comment" },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state"],
+              "properties": { "state": { "$ref": "#/$defs/receiver_state" } }
+            }
+          }
+        }
+      ]
+    },
+    "receiver_test": {
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "type": "object",
+      "properties": {
+        "id": true, "required_case": true, "comment": true, "spec_ref": true, "flags": true,
+        "role": { "const": "receiver" },
+        "initial_state": {
+          "description": "Active key for current_epoch, empty replay window, no prev_key, no cached next_key.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["current_epoch"],
+          "properties": { "current_epoch": { "$ref": "#/$defs/epoch" } }
+        },
+        "events": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/receiver_event" } }
+      },
+      "additionalProperties": false
+    },
+    "sender_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current_epoch", "next_seq", "epoch_started_at_ms", "epoch_acked"],
+      "properties": {
+        "current_epoch": { "$ref": "#/$defs/epoch" },
+        "next_seq": { "type": ["integer","null"], "minimum": 0, "maximum": 65535 },
+        "epoch_started_at_ms": { "$ref": "#/$defs/t_ms" },
+        "epoch_acked": {
+          "description": "The peer acknowledged this sending epoch.",
+          "type": "boolean"
+        }
+      }
+    },
+    "sender_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "t_ms", "expect"],
+      "properties": {
+        "event": { "enum": ["send", "tick", "epoch_ack"] },
+        "epoch": { "$ref": "#/$defs/epoch" },
+        "t_ms": { "$ref": "#/$defs/t_ms" },
+        "comment": { "$ref": "#/$defs/comment" },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rekeyed", "timer_held", "state"],
+          "properties": {
+            "emitted_nonce": { "$ref": "#/$defs/nonce" },
+            "rekeyed": { "description": "Rekey() ran during this event.", "type": "boolean" },
+            "timer_held": { "description": "After the event, the timer is due but held for lack of an epoch ACK.", "type": "boolean" },
+            "state": { "$ref": "#/$defs/sender_state" }
+          }
+        }
+      },
+      "allOf": [{
+        "if": { "properties": { "event": { "const": "epoch_ack" } } },
+        "then": { "required": ["epoch"] },
+        "else": { "not": { "required": ["epoch"] } }
+      }],
+      "if": { "properties": {
+        "event": { "const": "send" },
+        "expect": { "properties": { "state": { "properties": { "next_seq": { "type": "integer" } } } } }
+      } },
+      "then": { "properties": { "expect": { "required": ["emitted_nonce"] } } },
+      "else": { "properties": { "expect": { "not": { "required": ["emitted_nonce"] } } } }
+    },
+    "sender_test": {
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "type": "object",
+      "properties": {
+        "id": true, "required_case": true, "comment": true, "spec_ref": true, "flags": true,
+        "role": { "const": "sender" },
+        "initial_state": { "$ref": "#/$defs/sender_state" },
+        "events": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sender_event" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

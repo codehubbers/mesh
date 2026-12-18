@@ -114,23 +114,33 @@ fn receive(id: &str, epoch: u64, events: std::vec::Vec<ReceiverEvent>) {
 
 fn send(id: &str, initial: SenderState, events: std::vec::Vec<SenderEvent>) {
     assert_eq!(initial.epoch_started_at_ms, 0);
-    assert!(!initial.peer_live);
+    assert!(!initial.epoch_acked);
     let mut tx = sender_from(super::nonce(
         initial.current_epoch,
-        initial.next_seq.try_into().unwrap(),
+        initial.next_seq.unwrap().try_into().unwrap(),
     ));
     for (i, event) in events.into_iter().enumerate() {
         let epoch = tx.state().current_epoch;
         let (emitted, expect) = match event {
             SenderEvent::Send { t_ms, expect, .. } => {
-                (Some(tx.seal(&pattern(), at(t_ms)).unwrap().nonce()), expect)
+                let emitted = match tx.seal(&pattern(), at(t_ms)) {
+                    Ok(cell) => Some(cell.nonce()),
+                    Err(crate::SendError::RehandshakeRequired) => None,
+                    Err(e) => panic!("{id} event {i}: {e:?}"),
+                };
+                (emitted, expect)
             }
             SenderEvent::Tick { t_ms, expect, .. } => {
                 tx.tick(at(t_ms)).unwrap();
                 (None, expect)
             }
-            SenderEvent::PeerAuthenticated { t_ms, expect, .. } => {
-                tx.on_peer_authenticated(at(t_ms)).unwrap();
+            SenderEvent::EpochAck {
+                epoch,
+                t_ms,
+                expect,
+                ..
+            } => {
+                tx.on_epoch_ack(epoch, at(t_ms)).unwrap();
                 (None, expect)
             }
         };
@@ -145,9 +155,9 @@ fn send(id: &str, initial: SenderState, events: std::vec::Vec<SenderEvent>) {
         assert_eq!(
             SenderState {
                 current_epoch: s.current_epoch,
-                next_seq: s.next_sequence.unwrap().into(),
+                next_seq: s.next_sequence.map(u64::from),
                 epoch_started_at_ms: s.epoch_started_at.as_millis(),
-                peer_live: s.peer_live,
+                epoch_acked: s.epoch_acked,
             },
             expect.state,
             "{id} event {i}"

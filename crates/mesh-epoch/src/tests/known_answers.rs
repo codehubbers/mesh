@@ -111,11 +111,12 @@ fn canonical_sealed_cell_matches_the_byte_vector() {
 }
 
 /// The last cell of epoch 0 and the first of epoch 1, from one sender that
-/// crosses the boundary by itself.
+/// crosses the boundary after an authenticated ACK.
 #[test]
 fn cells_on_both_sides_of_an_epoch_boundary() {
     let first = nonce(0, u16::MAX);
     let mut sender = Sender::starting_at(ChaChaPoly, key(), SESSION, first, Params::V1, START);
+    sender.on_epoch_ack(0, START).unwrap();
     assert_cell(
         &sender.seal(&pattern(), at(1)).unwrap(),
         "01010000a0a1a2a3a4a5a6a7a8a9aaabacadaeafffff000000000000",

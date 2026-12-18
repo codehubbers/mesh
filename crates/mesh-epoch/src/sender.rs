@@ -10,6 +10,8 @@ use crate::{Instant, Nonce, PLAINTEXT_SIZE, TransportKey};
 /// Why a sender could not seal a cell or run its timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SendError {
+    /// The count boundary was reached without a current-epoch ACK. Start a fresh handshake immediately.
+    RehandshakeRequired,
     /// Every nonce is spent. Only a full re-handshake helps.
     NonceSpaceExhausted,
     /// The cipher refused. ChaCha20-Poly1305 never causes this.
@@ -28,6 +30,9 @@ impl From<CipherError> for SendError {
 impl core::fmt::Display for SendError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::RehandshakeRequired => {
+                f.write_str("epoch unacknowledged at count limit, re-handshake needed")
+            }
             Self::NonceSpaceExhausted => f.write_str("nonce space exhausted, re-handshake needed"),
             Self::CipherFailure => f.write_str("cipher operation failed"),
             Self::Cell(error) => error.fmt(f),
@@ -44,7 +49,7 @@ pub enum TimerOutcome {
     Idle,
     /// Due, and the sender entered the next epoch.
     Rekeyed,
-    /// Due, but nothing from the peer has authenticated in this epoch.
+    /// Due, but the peer has yet to acknowledge this epoch.
     Held,
 }
 
@@ -53,26 +58,19 @@ pub enum TimerOutcome {
 pub struct SenderState {
     /// The epoch the next cell will use.
     pub current_epoch: u64,
-    /// Its sequence number, or `None` once the nonce space is spent.
+    /// Its sequence number, or `None` when a new handshake is required.
     pub next_sequence: Option<u16>,
     /// When the sender entered this epoch.
     pub epoch_started_at: Instant,
-    /// Whether a peer cell has authenticated since then.
-    pub peer_live: bool,
+    /// Whether the peer has acknowledged this sending epoch.
+    pub epoch_acked: bool,
     /// Whether the timer is due but waiting for the peer.
     pub timer_held: bool,
 }
 
 /// Drives one outgoing direction of a session.
 ///
-/// The nonce only moves forward. It leaves an epoch when the 2^16 sequence
-/// numbers run out, or when the rekey timer is due and the peer has been heard
-/// from in this epoch.
-///
-/// Neither trigger knows what the peer has received. If the sender gets two
-/// epochs ahead and no cell from the epoch in between arrives, the peer drops
-/// everything until the next re-handshake. WIRE_FORMAT.md has this gap today and
-/// this type follows it as written. The `known_gap` tests show each way there.
+/// Both rekey triggers require an authenticated echo of this epoch.
 pub(crate) struct Sender<C> {
     cipher: C,
     params: Params,
@@ -82,15 +80,11 @@ pub(crate) struct Sender<C> {
     epoch: u64,
     next_sequence: Option<u16>,
     epoch_started_at: Instant,
-    peer_live: bool,
+    epoch_acked: bool,
 }
 
 impl<C: TransportCipher> Sender<C> {
     /// Starts a direction at nonce 0, as every handshake does.
-    ///
-    /// The peer does not count as live yet. WIRE_FORMAT.md does not say whether
-    /// completing the handshake is proof enough; a caller that thinks so can
-    /// follow this with [`Sender::on_peer_authenticated`].
     ///
     /// Give each key to one sender, once.
     pub(crate) fn new(
@@ -123,7 +117,7 @@ impl<C: TransportCipher> Sender<C> {
             epoch: first.epoch(),
             next_sequence: (first != Nonce::RESERVED).then_some(first.sequence()),
             epoch_started_at: now,
-            peer_live: false,
+            epoch_acked: false,
         }
     }
 
@@ -146,6 +140,11 @@ impl<C: TransportCipher> Sender<C> {
         // If the rekey after the last sequence number ran after the seal and
         // failed, the nonce would be spent but still be next in line.
         let following_key = if sequence == u16::MAX {
+            if !self.epoch_acked {
+                // Terminal even if a late echo arrives. No cell was sealed.
+                self.next_sequence = None;
+                return Err(SendError::RehandshakeRequired);
+            }
             Some(self.cipher.rekey(&self.key)?)
         } else {
             None
@@ -173,12 +172,17 @@ impl<C: TransportCipher> Sender<C> {
     pub(crate) fn tick(&mut self, now: Instant) -> Result<TimerOutcome, SendError> {
         self.now = self.now.max(now);
         if self.next_sequence.is_none() {
-            return Err(SendError::NonceSpaceExhausted);
+            // The final epoch ends one sequence earlier (reserved nonce).
+            return Err(if self.epoch == Nonce::MAX_EPOCH {
+                SendError::NonceSpaceExhausted
+            } else {
+                SendError::RehandshakeRequired
+            });
         }
         if !self.timer_due() {
             return Ok(TimerOutcome::Idle);
         }
-        if !self.peer_live {
+        if !self.epoch_acked {
             return Ok(TimerOutcome::Held);
         }
         if self.epoch == Nonce::MAX_EPOCH {
@@ -192,15 +196,14 @@ impl<C: TransportCipher> Sender<C> {
         Ok(TimerOutcome::Rekeyed)
     }
 
-    /// Records that a cell from the peer authenticated, and releases a held
-    /// timer.
-    ///
-    /// [`Duplex`](crate::Duplex) calls this for every cell the receiver accepts.
-    pub(crate) fn on_peer_authenticated(
+    pub(crate) fn on_epoch_ack(
         &mut self,
+        epoch: u64,
         now: Instant,
     ) -> Result<TimerOutcome, SendError> {
-        self.peer_live = true;
+        if epoch == self.epoch && self.next_sequence.is_some_and(|seq| seq != 0) {
+            self.epoch_acked = true;
+        }
         self.tick(now)
     }
 
@@ -209,7 +212,7 @@ impl<C: TransportCipher> Sender<C> {
         self.epoch += 1;
         self.next_sequence = Some(0);
         self.epoch_started_at = self.now;
-        self.peer_live = false;
+        self.epoch_acked = false;
     }
 }
 
@@ -220,8 +223,8 @@ impl<C> Sender<C> {
             current_epoch: self.epoch,
             next_sequence: self.next_sequence,
             epoch_started_at: self.epoch_started_at,
-            peer_live: self.peer_live,
-            timer_held: self.next_sequence.is_some() && self.timer_due() && !self.peer_live,
+            epoch_acked: self.epoch_acked,
+            timer_held: self.next_sequence.is_some() && self.timer_due() && !self.epoch_acked,
         }
     }
 

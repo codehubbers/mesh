@@ -183,13 +183,13 @@ struct Sender {
 
 impl Sender {
     /// Enter the next epoch: "starts the next epoch at sequence 0
-    /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the liveness
+    /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the ACK
     /// flag are both scoped to the epoch ("since entering current_epoch").
     fn advance(&mut self, t_ms: u64) {
         self.state.current_epoch += 1;
-        self.state.next_seq = 0;
+        self.state.next_seq = Some(0);
         self.state.epoch_started_at_ms = t_ms;
-        self.state.peer_live = false;
+        self.state.epoch_acked = false;
     }
 
     fn timer_due(&self, t_ms: u64) -> bool {
@@ -199,34 +199,32 @@ impl Sender {
     /// Returns (emitted nonce, rekeyed, timer_held).
     fn on_event(&mut self, t_ms: u64, event: &SenderEvent) -> (Option<u64>, bool, bool) {
         let mut rekeys = 0;
-        if matches!(event, SenderEvent::PeerAuthenticated { .. }) {
-            // "it has received at least one authenticated cell from the peer
-            // since entering current_epoch (proving peer liveness)"
-            self.state.peer_live = true;
+        if let SenderEvent::EpochAck { epoch, .. } = event {
+            self.state.epoch_acked |=
+                *epoch == self.state.current_epoch && self.state.next_seq.is_some_and(|n| n > 0);
         }
-        // "When the timer fires ... the sender advances to the next epoch ...
-        // only if it has received at least one authenticated cell from the
-        // peer since entering current_epoch ... [otherwise] the sender holds
-        // the timer jump until peer liveness resumes."
-        if self.timer_due(t_ms) && self.state.peer_live {
+        if self.timer_due(t_ms) && self.state.epoch_acked {
             self.advance(t_ms);
             rekeys += 1;
         }
         let mut emitted = None;
         if matches!(event, SenderEvent::Send { .. }) {
-            let nonce = (self.state.current_epoch << self.spec.epoch_shift) | self.state.next_seq;
-            emitted = Some(nonce);
-            if self.state.next_seq == self.spec.messages_per_epoch - 1 {
-                // "after sending the 2^16-th message in an epoch (sequence
-                // 0xFFFF), the sender unconditionally calls Rekey()"
+            let seq = self.state.next_seq.expect("trace must end at re-handshake");
+            let last = seq == self.spec.messages_per_epoch - 1;
+            if last && !self.state.epoch_acked {
+                self.state.next_seq = None;
+                return (None, false, false);
+            }
+            emitted = Some((self.state.current_epoch << self.spec.epoch_shift) | seq);
+            if last {
                 self.advance(t_ms);
                 rekeys += 1;
             } else {
-                self.state.next_seq += 1;
+                self.state.next_seq = Some(seq + 1);
             }
         }
         assert!(rekeys <= 1, "at most one Rekey() per event");
-        let held = self.timer_due(t_ms) && !self.state.peer_live;
+        let held = self.timer_due(t_ms) && !self.state.epoch_acked;
         (emitted, rekeys == 1, held)
     }
 }
@@ -288,7 +286,7 @@ fn run_sender(id: &str, spec: SpecParameters, initial: SenderState, events: &[Se
     for (index, event) in events.iter().enumerate() {
         let (SenderEvent::Send { t_ms, expect, .. }
         | SenderEvent::Tick { t_ms, expect, .. }
-        | SenderEvent::PeerAuthenticated { t_ms, expect, .. }) = event;
+        | SenderEvent::EpochAck { t_ms, expect, .. }) = event;
         check_monotonic(id, &mut last, *t_ms);
         let (emitted, rekeyed, held) = tx.on_event(*t_ms, event);
         let want = expect.emitted_nonce.as_deref().map(parse_nonce);
@@ -321,7 +319,7 @@ fn declared_gap_choices_are_the_ones_the_reference_implements() {
     assert_eq!(p.next_key_derivation, "lazy");
     assert_eq!(p.timer_boundary, "due_at_interval");
     assert_eq!(p.timer_restart, "every_epoch_entry");
-    assert_eq!(p.held_timer_release, "on_peer_authenticated");
+    assert_eq!(p.held_timer_release, "on_epoch_ack");
 }
 
 #[test]

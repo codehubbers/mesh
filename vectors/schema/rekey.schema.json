@@ -57,12 +57,12 @@
           "const": "due_at_interval"
         },
         "timer_restart": {
-          "description": "The timer and the peer-liveness flag restart at every epoch entry, count-triggered or timer-triggered.",
+          "description": "The timer and the epoch acknowledgement flag restart at every epoch entry, count-triggered or timer-triggered.",
           "const": "every_epoch_entry"
         },
         "held_timer_release": {
-          "description": "A held timer jump runs during the peer_authenticated event that restores liveness.",
-          "const": "on_peer_authenticated"
+          "description": "A held timer jump runs during the epoch_ack event for the current epoch.",
+          "const": "on_epoch_ack"
         }
       }
     },
@@ -193,13 +193,13 @@
     "sender_state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["current_epoch", "next_seq", "epoch_started_at_ms", "peer_live"],
+      "required": ["current_epoch", "next_seq", "epoch_started_at_ms", "epoch_acked"],
       "properties": {
         "current_epoch": { "$ref": "#/$defs/epoch" },
-        "next_seq": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "next_seq": { "type": ["integer","null"], "minimum": 0, "maximum": 65535 },
         "epoch_started_at_ms": { "$ref": "#/$defs/t_ms" },
-        "peer_live": {
-          "description": "At least one peer cell has authenticated since entering current_epoch.",
+        "epoch_acked": {
+          "description": "The peer acknowledged this sending epoch.",
           "type": "boolean"
         }
       }
@@ -209,7 +209,8 @@
       "additionalProperties": false,
       "required": ["event", "t_ms", "expect"],
       "properties": {
-        "event": { "enum": ["send", "tick", "peer_authenticated"] },
+        "event": { "enum": ["send", "tick", "epoch_ack"] },
+        "epoch": { "$ref": "#/$defs/epoch" },
         "t_ms": { "$ref": "#/$defs/t_ms" },
         "comment": { "$ref": "#/$defs/comment" },
         "expect": {
@@ -219,12 +220,20 @@
           "properties": {
             "emitted_nonce": { "$ref": "#/$defs/nonce" },
             "rekeyed": { "description": "Rekey() ran during this event.", "type": "boolean" },
-            "timer_held": { "description": "After the event, the timer is due but held for lack of peer liveness.", "type": "boolean" },
+            "timer_held": { "description": "After the event, the timer is due but held for lack of an epoch ACK.", "type": "boolean" },
             "state": { "$ref": "#/$defs/sender_state" }
           }
         }
       },
-      "if": { "properties": { "event": { "const": "send" } } },
+      "allOf": [{
+        "if": { "properties": { "event": { "const": "epoch_ack" } } },
+        "then": { "required": ["epoch"] },
+        "else": { "not": { "required": ["epoch"] } }
+      }],
+      "if": { "properties": {
+        "event": { "const": "send" },
+        "expect": { "properties": { "state": { "properties": { "next_seq": { "type": "integer" } } } } }
+      } },
       "then": { "properties": { "expect": { "required": ["emitted_nonce"] } } },
       "else": { "properties": { "expect": { "not": { "required": ["emitted_nonce"] } } } }
     },

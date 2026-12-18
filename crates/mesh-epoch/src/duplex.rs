@@ -29,9 +29,8 @@ impl core::error::Error for SharedKey {}
 /// One session: an outgoing and an incoming direction, with the parameters of
 /// wire version 1.
 ///
-/// The sender's timer may only fire if the peer has been heard from, and only
-/// the receiver knows that. Keeping both here means a caller cannot forget to
-/// pass the signal on.
+/// Pass authenticated ACKs to [`Duplex::on_epoch_ack`]. On
+/// [`SendError::RehandshakeRequired`], immediately start a new handshake.
 ///
 /// The caller owns the clock and the life of the session:
 ///
@@ -76,8 +75,17 @@ impl Duplex {
         self.0.seal(plaintext, now)
     }
 
-    /// Authenticates and decrypts one cell, and if it is genuine tells the sender
-    /// that the peer is alive.
+    /// Report an epoch echoed by the peer in a fresh authenticated ACK.
+    ///
+    /// Only pass the epoch parsed from an accepted payload in this session.
+    /// The enclosing cell's nonce belongs to the opposite direction. Stale,
+    /// future and unsent epochs cannot authorize a transition. Runs the timer.
+    pub fn on_epoch_ack(&mut self, epoch: u64, now: Instant) -> Result<TimerOutcome, SendError> {
+        self.0.receiver.tick(now);
+        self.0.sender.on_epoch_ack(epoch, now)
+    }
+
+    /// Authenticates and decrypts a cell. The caller decodes any ACK inside.
     ///
     /// An error leaves the epoch, the active key and the replay windows alone. A
     /// cell claiming the next epoch can still cache that epoch's key.
@@ -134,11 +142,7 @@ impl<C: TransportCipher> Halves<C> {
     }
 
     pub(crate) fn open(&mut self, cell: &Cell, now: Instant) -> Result<Opened, Reject> {
-        let opened = self.receiver.open(cell, now)?;
-        // A sender that cannot rekey must not cost us a cell we have already
-        // accepted. It reports the same error on its next `seal` or `tick`.
-        let _ = self.sender.on_peer_authenticated(now);
-        Ok(opened)
+        self.receiver.open(cell, now)
     }
 
     pub(crate) fn tick(&mut self, now: Instant) -> Result<TimerOutcome, SendError> {

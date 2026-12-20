@@ -148,7 +148,7 @@ Any implementation must cover at minimum:
 - When the grace window starts (at the receiver's commit of the new epoch, or at the first cell of it), whether the cap boundary is inclusive, and whether a count-triggered rekey restarts the rekey timer
 - How many previous epochs the receiver keeps. With one `prev_key` slot, epochs shorter than the grace cap cut the grace window short
 - Required test vectors for the cases above, and for cells from the previous session arriving after a re-handshake
-- How a relayed cell reaches its session at the destination. A relay cell's routing context holds the destination key prefix and hint, not the session id, and its 1172-byte sealed payload cannot hold a complete 1200-byte inner cell. The spec needs to say what the destination uses to find the session, which header fields are associated data for the end-to-end AEAD, and therefore where header tampering is detected: ground rule 3 says "at the next hop", but a relay cannot verify the end-to-end AEAD
+- How a relayed cell reaches its session at the destination. A relay cell's routing context holds the destination key prefix and hint, not the session id, and its 1172-byte sealed payload cannot hold a complete 1200-byte inner cell. The spec needs to say what the destination uses to find the session, which header fields are associated data for the end-to-end AEAD, and therefore where header tampering is detected: ground rule 3 says "at the next hop", but a relay cannot verify the end-to-end AEAD. The static 12-byte destination key prefix in the plaintext header also lets relays and observers link all of a destination's sessions, across source addresses; a redesign could replace it with a token per relay session that changes on every re-handshake
 
 ---
 

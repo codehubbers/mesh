@@ -93,7 +93,7 @@ A responder must not allocate a multi-cell reassembly buffer merely because an u
 1. The initiator starts with a single-cell handshake initiation.
 2. The responder replies to an initiation cell with at most one cell containing a short-lived cookie, and may drop initiations under a global rate limit. Until that source returns a valid cookie, the responder sends it nothing else and never retransmits a cookie cell; if the cookie is lost, the initiator retransmits its initiation.
 3. Only after the initiator returns a valid cookie may the responder allocate bounded reassembly state and continue the handshake.
-4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Steps 2 and 3 keep this budget by construction: before verification the responder sends at most one cookie cell per 1200-byte initiation cell received, and no handshake, acknowledgement or retransmitted cells.
+4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Steps 2 and 3 keep this budget by construction: before verification the responder sends at most one cookie cell per initiation cell received, and no handshake, acknowledgement or retransmitted cells. Every cell is 1200 bytes, so one cookie cell for each initiation cell keeps the bytes sent at or below the bytes received; dropping initiations under the rate limit in step 2 only lowers the bytes sent.
 
 In this section a source is *verified* once it has returned a valid cookie.
 

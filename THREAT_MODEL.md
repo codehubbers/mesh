@@ -35,7 +35,7 @@ Everything below rests on these. If one breaks, the guarantees that depend on it
 | Past sessions after your long-term key is stolen | A6 | Impersonation from the moment the key is stolen | Ephemeral DH in every handshake (IK and XX). The first IK payload is kept empty, because it's only encrypted to the responder's static key and isn't forward secret | v0 |
 | Earlier traffic in a session after its live keys leak | A6 (device state: memory dump, live process) | Traffic after the leak, until the next re-handshake | `Rekey()` on a timer and a message count, driven independently by each sender per direction (see [Rekey and key epochs](WIRE_FORMAT.md#rekey-and-key-epochs)), plus a full re-handshake with new ephemerals on a fixed cadence. All of these are versioned parameters | v0 |
 | Packet length | A1, A2, A3 | Timing and total volume | Fixed-size cells. The cell size is a versioned protocol parameter, not a hardcoded constant | v0 (padding only) |
-| Being probed or scanned | A1, A2 | Traffic fingerprinting can still reveal that a host runs mesh | Nodes stay silent to unauthenticated packets | v0 |
+| Being probed or scanned | A1, A2 | Traffic fingerprinting can still reveal that a host runs mesh | Nodes stay silent to unauthenticated packets, except that a handshake initiation gets a reply: the next handshake message in wire version 1, or one cookie cell under suite 2 (see open questions) | v0 |
 | Names pointing to the right key | A3, A4 | There is no global, human-readable namespace in v0 | Petnames (your own address book), using GNS-style signed name→key records so a real naming layer can come later without a flag day | v0 |
 | Reaching peers behind NAT | A1, A2 (unreachable by default) | Relays still see timing and volume | UDP hole punching through any node acting as rendezvous, relay fallback, reachability check (AutoNAT-style). Relays are untrusted | v0 |
 | Who talks to whom, hidden from relays | A3 | Your first hop sees your IP address | Layered encryption, so each relay only learns the hop before and after it | Planned |
@@ -68,7 +68,7 @@ These are as binding as the promises above. We'd rather say "no" clearly than pr
 - How bootstrap works without a hardcoded list that someone controls, for example signed bootstrap lists you import from someone you trust ([#3](https://github.com/codehubbers/mesh/discussions/3)).
 - How sticky guards behave while the network is still small and a few people run most nodes.
 - Key backup and rotation that regular people will actually use, since a lost key is a lost identity.
-- How a node stays silent to unauthenticated packets while still answering a handshake initiation with a cookie ([SUITE_2.md](SUITE_2.md#cookie-and-amplification-budget)). The cookie reply tells a scanner that the host runs mesh.
+- How a node stays silent to unauthenticated packets while still answering a handshake initiation: with the next handshake message in wire version 1, or with a cookie under suite 2 ([SUITE_2.md](SUITE_2.md#cookie-and-amplification-budget)). Either reply tells a scanner that the host runs mesh.
 - Whether the hourly re-handshake survives relay paths, where every extra round trip is another chance to drop.
 - Post-quantum: when to move to a hybrid handshake, and which one. The periodic re-handshake is where it would slot in.
 

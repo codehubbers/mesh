@@ -14,198 +14,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use common::{assert_spec_ref, parse_nonce, read_repo_file};
-use serde::Deserialize;
-
-// ---------------------------------------------------------------------------
-// Vector file format
-// ---------------------------------------------------------------------------
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VectorFile {
-    #[serde(rename = "$schema")]
-    _schema: String,
-    #[serde(rename = "name")]
-    _name: String,
-    spec: String,
-    #[serde(rename = "header")]
-    _header: Vec<String>,
-    spec_parameters: SpecParameters,
-    parameters: Parameters,
-    notes: BTreeMap<String, String>,
-    number_of_tests: usize,
-    tests: Vec<Test>,
-}
-
-/// Values stated by WIRE_FORMAT.md itself.
-#[derive(Deserialize, Clone, Copy)]
-#[serde(deny_unknown_fields)]
-struct SpecParameters {
-    epoch_shift: u32,
-    messages_per_epoch: u64,
-    rekey_interval_ms: u64,
-    grace_cap_ms: u64,
-}
-
-/// Values the spec leaves open; the vectors are relative to these choices.
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-struct Parameters {
-    replay_window: u64,
-    grace_clock_start: String,
-    grace_boundary: String,
-    retained_prev_epochs: u64,
-    next_key_derivation: String,
-    next_key_fail_limit: u32,
-    next_key_fail_window_ms: u64,
-    next_key_fail_window: String,
-    timer_boundary: String,
-    timer_restart: String,
-    held_timer_release: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, tag = "role", rename_all = "snake_case")]
-enum Test {
-    Receiver {
-        id: String,
-        required_case: Option<u8>,
-        comment: String,
-        spec_ref: String,
-        flags: Vec<String>,
-        initial_state: ReceiverInitial,
-        events: Vec<ReceiverEvent>,
-    },
-    Sender {
-        id: String,
-        required_case: Option<u8>,
-        comment: String,
-        spec_ref: String,
-        flags: Vec<String>,
-        initial_state: SenderState,
-        events: Vec<SenderEvent>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReceiverInitial {
-    current_epoch: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, tag = "event", rename_all = "snake_case")]
-enum ReceiverEvent {
-    Cell {
-        t_ms: u64,
-        nonce: String,
-        auth_ok: bool,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: CellExpect,
-    },
-    Tick {
-        t_ms: u64,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: StateExpect,
-    },
-    Rehandshake {
-        t_ms: u64,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: StateExpect,
-    },
-}
-
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum Verdict {
-    Accept,
-    DropReplay,
-    DropEpochJump,
-    DropAuthFail,
-    DropRateLimited,
-}
-
-/// Which key an AEAD verification was attempted under, if any. `None` means
-/// the cell was rejected before decryption.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum AeadKey {
-    None,
-    Current,
-    Prev,
-    Next,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CellExpect {
-    verdict: Verdict,
-    aead_key: AeadKey,
-    state: ReceiverStateView,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StateExpect {
-    state: ReceiverStateView,
-}
-
-/// The externally meaningful projection of receiver state.
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct ReceiverStateView {
-    current_epoch: u64,
-    highest_nonce: Option<String>,
-    prev_epoch: Option<u64>,
-    prev_expires_at_ms: Option<u64>,
-    next_key_epoch: Option<u64>,
-    next_key_failures: u32,
-}
-
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct SenderState {
-    current_epoch: u64,
-    next_seq: u64,
-    epoch_started_at_ms: u64,
-    peer_live: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, tag = "event", rename_all = "snake_case")]
-enum SenderEvent {
-    Send {
-        t_ms: u64,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: SenderExpect,
-    },
-    Tick {
-        t_ms: u64,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: SenderExpect,
-    },
-    PeerAuthenticated {
-        t_ms: u64,
-        #[serde(default, rename = "comment")]
-        _comment: Option<String>,
-        expect: SenderExpect,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SenderExpect {
-    #[serde(default)]
-    emitted_nonce: Option<String>,
-    rekeyed: bool,
-    timer_held: bool,
-    state: SenderState,
-}
+use mesh_conformance::rekey::*;
 
 // ---------------------------------------------------------------------------
 // Reference receiver
@@ -251,8 +60,6 @@ struct Receiver {
     window: ReplayWindow,
     prev: Option<PrevEpoch>,
     next_key_epoch: Option<u64>,
-    next_key_failures: u32,
-    fail_window_start_ms: Option<u64>,
 }
 
 impl Receiver {
@@ -264,8 +71,6 @@ impl Receiver {
             window: ReplayWindow::default(),
             prev: None,
             next_key_epoch: None,
-            next_key_failures: 0,
-            fail_window_start_ms: None,
         }
     }
 
@@ -298,24 +103,10 @@ impl Receiver {
         }
 
         if epoch == current + 1 {
-            // "The receiver derives next_key speculatively, caches it, and
-            // rate-limits failed verification attempts against it."
-            if self
-                .fail_window_start_ms
-                .is_some_and(|start| t_ms - start >= self.params.next_key_fail_window_ms)
-            {
-                self.next_key_failures = 0;
-                self.fail_window_start_ms = None;
-            }
-            if self.next_key_failures >= self.params.next_key_fail_limit {
-                return (Verdict::DropRateLimited, AeadKey::None);
-            }
             self.next_key_epoch = Some(epoch);
             if !auth_ok {
                 // "A forged future nonce costs at most one cached AEAD check
                 // and causes no state change."
-                self.next_key_failures += 1;
-                self.fail_window_start_ms.get_or_insert(t_ms);
                 return (Verdict::DropAuthFail, AeadKey::Next);
             }
             // "incoming epoch transitions are strictly wire-driven by the
@@ -334,8 +125,6 @@ impl Receiver {
             // direction commits an epoch transition (promoting it to the
             // active key)".
             self.next_key_epoch = None;
-            self.next_key_failures = 0;
-            self.fail_window_start_ms = None;
             return (Verdict::Accept, AeadKey::Next);
         }
 
@@ -379,7 +168,6 @@ impl Receiver {
             prev_epoch: self.prev.as_ref().map(|p| p.epoch),
             prev_expires_at_ms: self.prev.as_ref().map(|p| p.expires_at_ms),
             next_key_epoch: self.next_key_epoch,
-            next_key_failures: self.next_key_failures,
         }
     }
 }
@@ -446,10 +234,6 @@ impl Sender {
 // ---------------------------------------------------------------------------
 // Checks
 // ---------------------------------------------------------------------------
-
-fn load() -> VectorFile {
-    serde_json::from_str(&read_repo_file("vectors/rekey.json")).expect("rekey.json is malformed")
-}
 
 fn check_monotonic(id: &str, last: &mut u64, t_ms: u64) {
     assert!(t_ms >= *last, "{id}: t_ms must not go backwards");
@@ -531,13 +315,10 @@ fn spec_parameters_match_wire_format_v1() {
 fn declared_gap_choices_are_the_ones_the_reference_implements() {
     let p = load().parameters;
     assert!(p.replay_window > 0);
-    assert!(p.next_key_fail_limit > 0);
-    assert!(p.next_key_fail_window_ms > 0);
     assert_eq!(p.grace_clock_start, "receiver_commit");
     assert_eq!(p.grace_boundary, "expired_at_deadline");
     assert_eq!(p.retained_prev_epochs, 1);
     assert_eq!(p.next_key_derivation, "lazy");
-    assert_eq!(p.next_key_fail_window, "fixed_from_first_failure");
     assert_eq!(p.timer_boundary, "due_at_interval");
     assert_eq!(p.timer_restart, "every_epoch_entry");
     assert_eq!(p.held_timer_release, "on_peer_authenticated");

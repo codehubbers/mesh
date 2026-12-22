@@ -1,0 +1,14 @@
+[package]
+name = "mesh-epoch"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.87"
+repository.workspace = true
+description = "Per-direction transport keys, replay windows and implicit key epochs for the mesh wire format"
+
+[dependencies]
+mesh-wire = { path = "../mesh-wire" }
+# Without "zeroize" the cipher leaves its copy of the key in memory.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.8", default-features = false }

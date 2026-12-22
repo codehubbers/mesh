@@ -1,6 +1,6 @@
 # mesh-epoch design
 
-> **Status: implements WIRE_FORMAT.md as merged, for review.** Not audited. Some of these rules are still [open questions](https://github.com/codehubbers/mesh/pull/32), and the code will follow what the spec decides.
+> **Status: implements WIRE_FORMAT.md as merged, for review.** Not audited. Some of these rules are still [open questions](../../WIRE_FORMAT.md#open-questions), and the code will follow what the spec decides.
 
 This crate implements the "Rekey and key epochs" section of [WIRE_FORMAT.md](../../WIRE_FORMAT.md). This document says what goes wrong on a real network without each rule, how the code prevents it, and which test shows that. Where it disagrees with WIRE_FORMAT.md, the spec is right.
 
@@ -140,11 +140,11 @@ The spec has these today, and the crate follows it as written. A `known_gap` tes
 - **One side only receives for two rekey intervals.** Nothing has to be lost. Every cell it receives proves the peer is alive, so its timer fires at 2 and 4 minutes. Its first cell after that is in epoch 2, and the peer is still waiting in epoch 0.
 - A forger blocks the epoch change. The session id is readable, so anyone on the path can send forged next-epoch cells. Four at the start of each one-second window use up the rate limit, and genuine next-epoch cells are dropped with the rest. If that lasts until the sender's next rekey, the direction stays down even after the forger stops.
 
-The epoch model in [#33](https://github.com/codehubbers/mesh/pull/33) found the first three and the last, as F1 to F4.
+The [epoch model](../../model/FINDINGS.md) found the first three and the last, as F1 to F4. WIRE_FORMAT.md lists all five under its open questions, with candidate fixes.
 
 ## Where the spec is silent
 
-These are choices, not settled rules. Where the conformance vectors proposed in [#34](https://github.com/codehubbers/mesh/pull/34) declare a value, this crate uses the same one.
+These are choices, not settled rules. Where the [conformance vectors](../../vectors/README.md) declare a value, this crate uses the same one.
 
 | Question | Choice here |
 | --- | --- |

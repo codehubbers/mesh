@@ -447,7 +447,7 @@ fn rate_limit_delays_a_genuine_transition_by_one_window() {
 }
 
 // The `known_gap` tests show behavior nobody wants, but that follows from
-// WIRE_FORMAT.md as written. F1 to F4 are the numbers the epoch model in #33
+// WIRE_FORMAT.md as written. F1 to F4 are the numbers model/FINDINGS.md
 // gives them. If the spec gains a rule that prevents them, these tests should
 // change with it.
 

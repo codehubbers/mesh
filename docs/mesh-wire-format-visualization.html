@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mesh v1 Wire Format — Network Visualization</title>
+<style>
+  :root {
+    --bg: #020617;
+    --panel: #0f172a;
+    --panel-2: #111c31;
+    --line: #233047;
+    --muted: #94a3b8;
+    --text: #e2e8f0;
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(8,51,68,.45);
+    --green: #34d399;
+    --green-soft: rgba(6,78,59,.45);
+    --violet: #a78bfa;
+    --violet-soft: rgba(76,29,149,.45);
+    --amber: #fbbf24;
+    --amber-soft: rgba(120,53,15,.35);
+    --orange: #fb923c;
+    --orange-soft: rgba(124,45,18,.36);
+    --rose: #fb7185;
+    --rose-soft: rgba(136,19,55,.42);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; padding: 28px; }
+  .wrap { max-width: 1440px; margin: 0 auto; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 18px; }
+  .eyebrow { color: var(--cyan); letter-spacing: .18em; font-size: 11px; font-weight: 700; }
+  h1 { font-size: clamp(22px, 3vw, 38px); line-height: 1.1; margin: 8px 0 8px; letter-spacing: -.04em; }
+  .subtitle { color: var(--muted); max-width: 850px; font-size: 12px; line-height: 1.7; }
+  .status { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; border: 1px solid #854d0e; color: #fde68a; background: rgba(120,53,15,.2); border-radius: 999px; padding: 8px 12px; font-size: 11px; }
+  .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 16px var(--amber); animation: pulse 1.8s ease-in-out infinite; }
+  .frame { border: 1px solid var(--line); background: linear-gradient(180deg, rgba(15,23,42,.9), rgba(2,6,23,.96)); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.35); }
+  svg { display: block; width: 100%; height: auto; }
+  .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .card { background: rgba(15,23,42,.78); border: 1px solid var(--line); border-radius: 12px; padding: 15px 16px 16px; min-height: 132px; }
+  .card h2 { font-size: 12px; margin: 0 0 10px; color: var(--text); display: flex; gap: 9px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .cyan { background: var(--cyan); box-shadow: 0 0 14px rgba(34,211,238,.65); }
+  .orange { background: var(--orange); box-shadow: 0 0 14px rgba(251,146,60,.65); }
+  .rose { background: var(--rose); box-shadow: 0 0 14px rgba(251,113,133,.65); }
+  .card p, .card li { color: var(--muted); font-size: 11px; line-height: 1.65; }
+  .card p { margin: 0; }
+  .card ul { margin: 0; padding-left: 17px; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(15,23,42,.6); }
+  summary { cursor: pointer; padding: 13px 15px; color: var(--text); font-size: 12px; }
+  details .detail-body { padding: 0 15px 15px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+  footer { color: #64748b; font-size: 10px; margin-top: 14px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  @keyframes pulse { 0%,100% { opacity: .45; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.2); } }
+  @keyframes flow { 0% { transform: translateX(0); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateX(505px); opacity: 0; } }
+  @keyframes flow2 { 0% { transform: translateX(0); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateX(505px); opacity: 0; } }
+  .packet { animation: flow 3.2s linear infinite; transform-box: fill-box; transform-origin: center; }
+  .packet.delay { animation-delay: 1.55s; }
+  .packet2 { animation: flow2 4.3s linear infinite; transform-box: fill-box; transform-origin: center; }
+  .packet2.delay { animation-delay: 2.1s; }
+  .dash { stroke-dasharray: 8 7; }
+  .soft-dash { stroke-dasharray: 4 6; }
+  .tiny { font-size: 10px; }
+  .micro { font-size: 9px; }
+  .label { font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+  @media (max-width: 900px) {
+    body { padding: 16px; }
+    header { flex-direction: column; }
+    .notes { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">MESH / WIRE FORMAT / VISUAL EXPLAINER</div>
+      <h1>How a v1 cell moves through the mesh</h1>
+      <div class="subtitle">A network-level view of direct peers, the single-hop relay path, fixed-size cells, end-to-end Noise sealing, nonce-driven epochs, and the TCP ingress fallback described by the draft wire format.</div>
+    </div>
+    <div class="status"><i></i> draft skeleton · versioned parameters</div>
+  </header>
+
+  <section class="frame" aria-label="Mesh network and wire format diagram">
+  <svg viewBox="0 0 1440 860" role="img" aria-labelledby="title desc">
+    <title id="title">Mesh v1 wire format network visualization</title>
+    <desc id="desc">Two encrypted endpoints communicate directly over UDP or through a single-hop relay. Every cell is 1200 bytes. A cell contains version, type, reserved bytes, routing context, nonce, and a sealed payload. A timeline shows handshakes, transport, rekey, and re-handshake.</desc>
+    <defs>
+      <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.55" />
+      </pattern>
+      <filter id="glowCyan" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="glowOrange" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#22d3ee" /></marker>
+      <marker id="arrowOrange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#fb923c" /></marker>
+      <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24" /></marker>
+      <marker id="arrowRose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#fb7185" /></marker>
+    </defs>
+
+    <rect width="1440" height="860" fill="#020617" />
+    <rect width="1440" height="860" fill="url(#grid)" opacity=".85" />
+
+    <!-- SECTION LABELS -->
+    <text x="38" y="42" fill="#22d3ee" class="label">01 / OVERLAY TOPOLOGY</text>
+    <text x="970" y="42" fill="#a78bfa" class="label">02 / ONE CELL ON THE WIRE</text>
+    <text x="38" y="584" fill="#fbbf24" class="label">03 / SESSION LIFECYCLE &amp; KEY EPOCHS</text>
+
+    <!-- TOPOLOGY BOUNDARY -->
+    <rect x="28" y="64" width="902" height="486" rx="14" fill="rgba(8,51,68,.08)" stroke="#164e63" stroke-width="1.2" />
+    <text x="50" y="91" fill="#67e8f9" class="micro">ENCRYPTED OVERLAY · RELAY CAN ROUTE CELLS, NOT READ SEALED PAYLOADS</text>
+
+    <!-- Direct path -->
+    <path d="M 270 290 C 400 246, 538 246, 668 290" fill="none" stroke="#22d3ee" stroke-width="3" opacity=".9" marker-end="url(#arrowCyan)" filter="url(#glowCyan)" />
+    <path d="M 270 290 C 400 246, 538 246, 668 290" fill="none" stroke="#22d3ee" stroke-width="1" opacity=".28" />
+    <text x="430" y="242" text-anchor="middle" fill="#67e8f9" class="label">DIRECT UDP / DEFAULT PATH</text>
+    <text x="430" y="261" text-anchor="middle" fill="#94a3b8" class="micro">fixed 1200-byte cells · no IP fragmentation target</text>
+    <circle cx="300" cy="280" r="5" fill="#ecfeff" class="packet" filter="url(#glowCyan)" />
+    <circle cx="300" cy="280" r="5" fill="#ecfeff" class="packet delay" filter="url(#glowCyan)" />
+
+    <!-- Relay route -->
+    <path d="M 236 215 C 285 174, 342 157, 392 157" fill="none" stroke="#fb923c" stroke-width="2.5" class="dash" marker-end="url(#arrowOrange)" />
+    <path d="M 578 157 C 630 157, 671 177, 718 215" fill="none" stroke="#fb923c" stroke-width="2.5" class="dash" marker-end="url(#arrowOrange)" />
+    <text x="430" y="133" text-anchor="middle" fill="#fdba74" class="label">SINGLE-HOP RELAY OPTION</text>
+    <text x="430" y="151" text-anchor="middle" fill="#94a3b8" class="micro">outer routing context visible · inner cell remains end-to-end sealed</text>
+    <circle cx="297" cy="172" r="4.5" fill="#fff7ed" class="packet2" filter="url(#glowOrange)" />
+    <circle cx="297" cy="172" r="4.5" fill="#fff7ed" class="packet2 delay" filter="url(#glowOrange)" />
+
+    <!-- TCP fallback -->
+    <path d="M 270 414 C 395 458, 544 458, 668 414" fill="none" stroke="#fbbf24" stroke-width="2.2" class="soft-dash" marker-end="url(#arrowAmber)" />
+    <text x="470" y="488" text-anchor="middle" fill="#fde68a" class="label">TCP FALLBACK / INGRESS PATH</text>
+    <text x="470" y="507" text-anchor="middle" fill="#94a3b8" class="micro">same fixed-size cells · fixed 1200-byte reads · head-of-line blocking accepted</text>
+
+    <!-- Node A -->
+    <rect x="68" y="196" width="205" height="205" rx="10" fill="#0f172a" stroke="#22d3ee" stroke-width="1.6" />
+    <rect x="69" y="197" width="203" height="203" rx="9" fill="rgba(8,51,68,.42)" />
+    <circle cx="91" cy="222" r="7" fill="#22d3ee" filter="url(#glowCyan)" />
+    <text x="108" y="227" fill="#cffafe" class="label">PEER A</text>
+    <text x="88" y="255" fill="#e2e8f0" class="tiny">initiator / endpoint</text>
+    <line x1="88" y1="270" x2="252" y2="270" stroke="#164e63" />
+    <text x="88" y="295" fill="#67e8f9" class="micro">APP DATA</text>
+    <text x="88" y="316" fill="#a5f3fc" class="micro">Noise session state</text>
+    <text x="88" y="335" fill="#a5f3fc" class="micro">session_id · 16 bytes</text>
+    <text x="88" y="354" fill="#a5f3fc" class="micro">nonce counter · per direction</text>
+    <text x="88" y="373" fill="#a5f3fc" class="micro">replay window · receive side</text>
+
+    <!-- Node B -->
+    <rect x="668" y="196" width="205" height="205" rx="10" fill="#0f172a" stroke="#34d399" stroke-width="1.6" />
+    <rect x="669" y="197" width="203" height="203" rx="9" fill="rgba(6,78,59,.42)" />
+    <circle cx="691" cy="222" r="7" fill="#34d399" filter="url(#glowCyan)" />
+    <text x="708" y="227" fill="#d1fae5" class="label">PEER B</text>
+    <text x="688" y="255" fill="#e2e8f0" class="tiny">responder / endpoint</text>
+    <line x1="688" y1="270" x2="852" y2="270" stroke="#065f46" />
+    <text x="688" y="295" fill="#6ee7b7" class="micro">SEALED CELL IN</text>
+    <text x="688" y="316" fill="#a7f3d0" class="micro">route by session_id</text>
+    <text x="688" y="335" fill="#a7f3d0" class="micro">authenticate header + payload</text>
+    <text x="688" y="354" fill="#a7f3d0" class="micro">advance epoch only after AEAD</text>
+    <text x="688" y="373" fill="#a7f3d0" class="micro">strip padding after decrypt</text>
+
+    <!-- Relay -->
+    <rect x="380" y="158" width="198" height="112" rx="10" fill="#0f172a" stroke="#fb923c" stroke-width="1.6" />
+    <rect x="381" y="159" width="196" height="110" rx="9" fill="rgba(124,45,18,.34)" />
+    <circle cx="403" cy="184" r="7" fill="#fb923c" filter="url(#glowOrange)" />
+    <text x="420" y="189" fill="#ffedd5" class="label">RELAY</text>
+    <text x="402" y="215" fill="#fed7aa" class="micro">reads: type + destination prefix + hint</text>
+    <text x="402" y="234" fill="#fed7aa" class="micro">learns: endpoint pair · timing · volume</text>
+    <text x="402" y="253" fill="#ffedd5" class="micro">cannot read: sealed end-to-end payload</text>
+
+    <!-- Observer callout -->
+    <rect x="68" y="430" width="805" height="74" rx="9" fill="rgba(136,19,55,.18)" stroke="#9f1239" stroke-width="1" class="soft-dash" />
+    <circle cx="91" cy="455" r="6" fill="#fb7185" filter="url(#glowOrange)" />
+    <text x="108" y="459" fill="#fecdd3" class="label">PASSIVE / PATH OBSERVER</text>
+    <text x="88" y="480" fill="#fda4af" class="micro">sees fixed-size 1200-byte cells, timing and volume; does not get plaintext from the wire format</text>
+    <text x="88" y="496" fill="#fda4af" class="micro">dummy transport payloads are indistinguishable on the outside, but cover traffic is off by default</text>
+
+    <!-- Cell anatomy panel -->
+    <rect x="950" y="64" width="462" height="486" rx="14" fill="rgba(76,29,149,.08)" stroke="#4c1d95" stroke-width="1.2" />
+    <text x="974" y="91" fill="#c4b5fd" class="micro">EVERY CELL · HANDSHAKE INCLUDED · EXACTLY 1200 BYTES</text>
+    <text x="974" y="128" fill="#e9d5ff" class="label">outer header</text>
+    <text x="974" y="147" fill="#94a3b8" class="micro">plaintext, but authenticated as AEAD associated data</text>
+
+    <!-- byte bar -->
+    <rect x="974" y="176" width="414" height="58" rx="6" fill="#0b1221" stroke="#334155" />
+    <rect x="974" y="176" width="30" height="58" rx="5" fill="#164e63" stroke="#22d3ee" />
+    <rect x="1004" y="176" width="30" height="58" fill="#065f46" stroke="#34d399" />
+    <rect x="1034" y="176" width="32" height="58" fill="#713f12" stroke="#fbbf24" />
+    <rect x="1066" y="176" width="86" height="58" fill="#7c2d12" stroke="#fb923c" />
+    <rect x="1152" y="176" width="48" height="58" fill="#881337" stroke="#fb7185" />
+    <rect x="1200" y="176" width="188" height="58" rx="5" fill="#4c1d95" stroke="#a78bfa" />
+    <text x="989" y="199" text-anchor="middle" fill="#cffafe" class="micro">V</text><text x="989" y="218" text-anchor="middle" fill="#a5f3fc" class="micro">1 B</text>
+    <text x="1019" y="199" text-anchor="middle" fill="#d1fae5" class="micro">T</text><text x="1019" y="218" text-anchor="middle" fill="#a7f3d0" class="micro">1 B</text>
+    <text x="1050" y="199" text-anchor="middle" fill="#fef3c7" class="micro">R</text><text x="1050" y="218" text-anchor="middle" fill="#fde68a" class="micro">2 B</text>
+    <text x="1109" y="199" text-anchor="middle" fill="#ffedd5" class="micro">ROUTING</text><text x="1109" y="218" text-anchor="middle" fill="#fed7aa" class="micro">16 B</text>
+    <text x="1176" y="199" text-anchor="middle" fill="#ffe4e6" class="micro">N</text><text x="1176" y="218" text-anchor="middle" fill="#fecdd3" class="micro">8 B</text>
+    <text x="1294" y="199" text-anchor="middle" fill="#ede9fe" class="micro">SEALED PAYLOAD</text><text x="1294" y="218" text-anchor="middle" fill="#ddd6fe" class="micro">1172 B · padded</text>
+
+    <!-- anatomy rows -->
+    <line x1="974" y1="265" x2="1388" y2="265" stroke="#1e293b" />
+    <circle cx="986" cy="290" r="5" fill="#22d3ee" /><text x="1002" y="294" fill="#cffafe" class="tiny">version</text><text x="1128" y="294" fill="#94a3b8" class="micro">selects the whole parameter set; no per-field negotiation</text>
+    <circle cx="986" cy="322" r="5" fill="#34d399" /><text x="1002" y="326" fill="#d1fae5" class="tiny">type</text><text x="1128" y="326" fill="#94a3b8" class="micro">handshake · transport · relay</text>
+    <circle cx="986" cy="354" r="5" fill="#fbbf24" /><text x="1002" y="358" fill="#fef3c7" class="tiny">routing context</text><text x="1128" y="358" fill="#94a3b8" class="micro">session id, or destination key prefix + relay hint</text>
+    <circle cx="986" cy="386" r="5" fill="#fb7185" /><text x="1002" y="390" fill="#ffe4e6" class="tiny">nonce</text><text x="1128" y="390" fill="#94a3b8" class="micro">8-byte counter on wire; replay window handles UDP reordering</text>
+    <circle cx="986" cy="418" r="5" fill="#a78bfa" /><text x="1002" y="422" fill="#ede9fe" class="tiny">sealed payload</text><text x="1128" y="422" fill="#94a3b8" class="micro">Noise + ChaCha20-Poly1305; transport length comes first inside</text>
+
+    <rect x="974" y="454" width="414" height="63" rx="8" fill="rgba(167,139,250,.12)" stroke="#6d28d9" />
+    <text x="992" y="478" fill="#ddd6fe" class="label">KEY POINT</text>
+    <text x="992" y="497" fill="#c4b5fd" class="micro">A relay can forward by the outer header while the destination</text>
+    <text x="992" y="512" fill="#c4b5fd" class="micro">authenticates the header and decrypts the inner payload.</text>
+
+    <!-- Lifecycle -->
+    <rect x="28" y="606" width="1384" height="226" rx="14" fill="rgba(120,53,15,.08)" stroke="#713f12" stroke-width="1.2" />
+    <text x="52" y="633" fill="#fde68a" class="micro">ONE DIRECTION · SENDER DRIVES REKEY · RECEIVER FOLLOWS THE FIRST AUTHENTICATED NEW-EPOCH CELL</text>
+    <line x1="110" y1="716" x2="1334" y2="716" stroke="#475569" stroke-width="2" />
+    <line x1="110" y1="716" x2="1334" y2="716" stroke="#fbbf24" stroke-width="1" class="dash" opacity=".6" />
+
+    <!-- timeline events -->
+    <circle cx="172" cy="716" r="12" fill="#0f172a" stroke="#22d3ee" stroke-width="3" />
+    <circle cx="464" cy="716" r="12" fill="#0f172a" stroke="#34d399" stroke-width="3" />
+    <circle cx="786" cy="716" r="12" fill="#0f172a" stroke="#fbbf24" stroke-width="3" />
+    <circle cx="1114" cy="716" r="12" fill="#0f172a" stroke="#fb7185" stroke-width="3" />
+    <circle cx="1334" cy="716" r="12" fill="#0f172a" stroke="#a78bfa" stroke-width="3" />
+    <text x="172" y="684" text-anchor="middle" fill="#cffafe" class="label">HANDSHAKE</text>
+    <text x="172" y="703" text-anchor="middle" fill="#94a3b8" class="micro">XX / IK · stop + wait</text>
+    <text x="172" y="751" text-anchor="middle" fill="#a5f3fc" class="micro">fresh session_id</text>
+    <text x="172" y="766" text-anchor="middle" fill="#a5f3fc" class="micro">nonce = 0</text>
+
+    <text x="464" y="684" text-anchor="middle" fill="#d1fae5" class="label">TRANSPORT</text>
+    <text x="464" y="703" text-anchor="middle" fill="#94a3b8" class="micro">data or dummy inside seal</text>
+    <text x="464" y="751" text-anchor="middle" fill="#a7f3d0" class="micro">nonce is sequence number</text>
+    <text x="464" y="766" text-anchor="middle" fill="#a7f3d0" class="micro">replay window stays continuous</text>
+
+    <text x="786" y="684" text-anchor="middle" fill="#fef3c7" class="label">REKEY</text>
+    <text x="786" y="703" text-anchor="middle" fill="#94a3b8" class="micro">2 min OR 2^16 messages</text>
+    <text x="786" y="751" text-anchor="middle" fill="#fde68a" class="micro">epoch = nonce &gt;&gt; 16</text>
+    <text x="786" y="766" text-anchor="middle" fill="#fde68a" class="micro">receiver transitions after AEAD</text>
+
+    <text x="1114" y="684" text-anchor="middle" fill="#ffe4e6" class="label">GRACE WINDOW</text>
+    <text x="1114" y="703" text-anchor="middle" fill="#94a3b8" class="micro">previous key · max 10 sec</text>
+    <text x="1114" y="751" text-anchor="middle" fill="#fecdd3" class="micro">old epoch can arrive late</text>
+    <text x="1114" y="766" text-anchor="middle" fill="#fecdd3" class="micro">then fails closed as replay</text>
+
+    <text x="1334" y="684" text-anchor="middle" fill="#ede9fe" class="label">RE-HANDSHAKE</text>
+    <text x="1334" y="703" text-anchor="middle" fill="#94a3b8" class="micro">every hour</text>
+    <text x="1334" y="751" text-anchor="middle" fill="#ddd6fe" class="micro">new session_id</text>
+    <text x="1334" y="766" text-anchor="middle" fill="#ddd6fe" class="micro">directional state reset</text>
+
+    <!-- lifecycle footnotes -->
+    <text x="52" y="807" fill="#94a3b8" class="micro">Timer rekey is held during an outage until peer liveness is observed; a forged future epoch gets at most one cached verification and does not mutate state.</text>
+  </svg>
+  </section>
+
+  <section class="notes">
+    <article class="card">
+      <h2><span class="dot cyan"></span>What the relay does</h2>
+      <p>It forwards a single-hop relay cell using the visible type, destination key prefix, and 4-byte hint. The inner end-to-end cell remains sealed for the destination.</p>
+    </article>
+    <article class="card">
+      <h2><span class="dot orange"></span>Why the cell is fixed-size</h2>
+      <p>1200 bytes is the hard wire size for every cell, including handshakes. Padding removes obvious handshake length fingerprints and avoids relying on IP fragmentation.</p>
+    </article>
+    <article class="card">
+      <h2><span class="dot rose"></span>What is still open</h2>
+      <p>Data reliability is leaning toward a minimal acknowledgement scheme, while the relay hint format remains open. Multi-hop relays and camouflage transports are later versions.</p>
+    </article>
+  </section>
+
+  <details>
+    <summary>Read the diagram as a packet story</summary>
+    <div class="detail-body">
+      Peer A builds a fixed 1200-byte cell. The version and type choose the v1 parameter set and outer semantics. The routing context lets the receiver or relay find the right destination/session. The nonce provides a wire-visible sequence number for UDP replay and reordering handling. The sealed payload carries the actual handshake, data, or dummy marker. On a direct path, Peer B authenticates and decrypts it. On a relay path, the relay routes without reading the sealed payload. If the session reaches a rekey boundary, the first authenticated cell from the new epoch causes the receiver to transition.
+    </div>
+  </details>
+
+  <footer>
+    <span>Based on the draft <strong>mesh wire format</strong>; values shown are versioned v1 starting points.</span>
+    <span>Source: <a href="https://github.com/codehubbers/mesh/blob/main/WIRE_FORMAT.md" target="_blank" rel="noreferrer">codehubbers/mesh · WIRE_FORMAT.md</a></span>
+  </footer>
+</div>
+</body>
+</html>

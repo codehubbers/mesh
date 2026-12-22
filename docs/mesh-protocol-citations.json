@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://raw.githubusercontent.com/codehubbers/mesh/main/THREAT_MODEL.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 2,
+      "url": "https://raw.githubusercontent.com/codehubbers/mesh/main/WIRE_FORMAT.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 3,
+      "url": "https://github.com/codehubbers/mesh/discussions/3",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 4,
+      "url": "https://github.com/codehubbers/mesh/discussions/4",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 5,
+      "url": "https://github.com/codehubbers/mesh/discussions/5",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 6,
+      "url": "https://github.com/codehubbers/mesh/pull/6",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 7,
+      "url": "https://www.asd-ste100.org/about_STE.html",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 8,
+      "url": "https://doi.org/10.5281/zenodo.23666006",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 9,
+      "url": "https://www.wireguard.com/protocol",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 10,
+      "url": "https://www.rfc-editor.org/rfc/rfc8966",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 11,
+      "url": "https://yggdrasil-network.github.io/about.html",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 12,
+      "url": "https://yggdrasil-network.github.io/faq.html",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 13,
+      "url": "https://github.com/cjdelisle/cjdns/blob/master/doc/Whitepaper.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 14,
+      "url": "https://github.com/libp2p/specs/blob/master/relay/circuit-v2.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 15,
+      "url": "https://github.com/libp2p/specs/blob/master/relay/DCUtR.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 16,
+      "url": "https://github.com/libp2p/specs/blob/master/autonat/README.md",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 17,
+      "url": "https://tailscale.com/docs/reference/derp-servers",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 18,
+      "url": "https://www.freehaven.net/anonbib/cache/tor-design.pdf",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 19,
+      "url": "https://www.usenix.org/system/files/conference/usenixsecurity17/sec17-piotrowska.pdf",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 20,
+      "url": "https://noiseprotocol.org/noise_rev34.pdf",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 21,
+      "url": "https://www.rfc-editor.org/rfc/rfc9000",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 22,
+      "url": "https://www.rfc-editor.org/rfc/rfc9002",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 23,
+      "url": "https://www.rfc-editor.org/rfc/rfc8445",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 24,
+      "url": "https://www.rfc-editor.org/rfc/rfc8489",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 25,
+      "url": "https://www.rfc-editor.org/rfc/rfc8656",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 26,
+      "url": "https://www.rfc-editor.org/rfc/rfc8085",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 27,
+      "url": "https://www.rfc-editor.org/rfc/rfc8899",
+      "title": "",
+      "accessed": "2026-12-10"
+    },
+    {
+      "id": 28,
+      "url": "https://ietf.org/ietf-ftp/rfc/rfc10069.html",
+      "title": "",
+      "accessed": "2026-12-11"
+    },
+    {
+      "id": 29,
+      "url": "https://libp2p.io/docs/dcutr",
+      "title": "",
+      "accessed": "2026-12-11"
+    },
+    {
+      "id": 30,
+      "url": "https://libp2p.io/docs/circuit-relay",
+      "title": "",
+      "accessed": "2026-12-11"
+    },
+    {
+      "id": 31,
+      "url": "https://noiseprotocol.org/noise_rev34.html",
+      "title": "",
+      "accessed": "2026-12-11"
+    },
+    {
+      "id": 32,
+      "url": "https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/piotrowska",
+      "title": "",
+      "accessed": "2026-12-11"
+    }
+  ]
+}

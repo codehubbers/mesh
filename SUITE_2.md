@@ -18,7 +18,7 @@ The existing rule still holds: the version byte selects a complete parameter set
 
 Moving a suite between internal testing and public use requires a new version if any wire-visible behavior changes.
 
-This deliberately supersedes the earlier suggestion in [discussion #13](https://github.com/codehubbers/mesh/discussions/13) that version 1 ships unchanged as classical Noise. No implementation exists yet, so making the first public suite hybrid leaves no recorded user traffic behind on a classical-only release.
+This deliberately supersedes the earlier suggestion in [discussion #13](https://github.com/codehubbers/mesh/discussions/13) that version 1 ships unchanged as classical Noise. No release exists yet, so making the first public suite hybrid leaves no recorded user traffic behind on a classical-only release.
 
 ## 2. Proposed suites
 
@@ -91,13 +91,15 @@ The 1200-byte cell size and cell header stay unchanged. Bytes 28 to 1199 provide
 A responder must not allocate a multi-cell reassembly buffer merely because an unverified source sent a fragment.
 
 1. The initiator starts with a single-cell handshake initiation.
-2. The responder replies with at most one cell containing a short-lived cookie.
+2. The responder replies to an initiation cell with at most one cell containing a short-lived cookie, and may drop initiations under a global rate limit. Until that source returns a valid cookie, the responder sends it nothing else and never retransmits a cookie cell; if the cookie is lost, the initiator retransmits its initiation.
 3. Only after the initiator returns a valid cookie may the responder allocate bounded reassembly state and continue the handshake.
-4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Cookie replies, acknowledgements, retransmissions, and handshake messages all count against this budget.
+4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Steps 2 and 3 keep this budget by construction: before verification the responder sends at most one cookie cell per initiation cell received, and no handshake, acknowledgement or retransmitted cells. Every cell is 1200 bytes, so one cookie cell for each initiation cell keeps the bytes sent at or below the bytes received; dropping initiations under the rate limit in step 2 only lowers the bytes sent.
 
-When the responder's expected post-quantum flight is larger than the initiator's next flight, the initiator adds dummy handshake cells until its flight covers the expected response. The required padding target is fixed by the suite and flight type rather than chosen dynamically. The responder tracks `bytes_received` per unverified source and refuses to emit cell `N+1` until incoming initiator cells cover that cell's byte budget. These padding cells have no additional handshake semantics.
+In this section a source is *verified* once it has returned a valid cookie.
 
-Initiator padding and the cookie solve different problems: padding preserves the amplification budget, while the cookie establishes return reachability before reassembly allocation. Neither replaces the other.
+After verification the initiator still pads its flights. When the responder's expected post-quantum flight is larger than the initiator's next flight, the initiator adds dummy handshake cells until its flight covers the expected response. The required padding target is fixed by the suite and flight type rather than chosen dynamically. This keeps the handshake property from [WIRE_FORMAT.md](WIRE_FORMAT.md#padding) that a responder never sends more bytes than it received, for every flight and not only before verification. Responder retransmissions count too: until the handshake completes, the responder resends a flight only in response to a retransmitted initiator flight, never on its own timer. The responder tracks `bytes_received` per source until the handshake completes and refuses to emit cell `N+1` until incoming initiator cells cover that cell's byte budget. These padding cells have no additional handshake semantics.
+
+Initiator padding and the cookie solve different problems: the cookie establishes return reachability before any reassembly allocation or handshake output, while padding keeps every responder flight no larger than the initiator flight that caused it. After verification a spoofed source can no longer use the responder as a reflector, but padding still makes an initiator spend as many bytes as the post-quantum flights it triggers. Neither replaces the other. [ADR 0004](docs/adr/0004-strict-cookie-gate.md) proposes this strict ordering to resolve [issue #28](https://github.com/codehubbers/mesh/issues/28).
 
 The cookie should be stateless at the responder. It can contain a timestamp and an authentication tag computed with a rotating local secret over the observed source endpoint, suite, initiation nonce or digest, and expiry. A cookie proves return reachability for that endpoint during a short window; it does not authenticate a mesh identity and must not become a long-lived tracking token.
 
@@ -157,7 +159,8 @@ These are required future specification work, not settled details that an implem
 - What exact Noise pattern and token sequence composes classical ephemeral DH, a post-quantum KEM, and the existing IK or XX identity flows?
 - What exact domain-separation labels and transcript and anti-downgrade inputs does the combiner use? Should we adopt a concrete CFRG hybrid KEM directly, or define a Noise-specific transcript combiner and obtain independent review?
 - Where exactly does the optional PSK token go, and how are base and PSK profiles assigned version or pattern identifiers?
-- What numeric starting caps should bound fragments per message, per-peer and global reassembly bytes, and concurrent states? What cookie lifetime, rotation, retry, and invalidation rules survive real network conditions while preserving the requirement that responder bytes never exceed received bytes before verification?
+- What numeric starting caps should bound fragments per message, per-peer and global reassembly bytes, and concurrent states? Is the cap on concurrent handshakes per source or global? What cookie lifetime, rotation, retry, and invalidation rules survive real network conditions while preserving the requirement that responder bytes never exceed received bytes in any handshake flight?
+- May one valid cookie reopen reassembly state after that state was dropped, and how often within the cookie's lifetime?
 - What canonical identity-document format and document history should we use, and how do rollover, revocation, partial signature failure, signature stripping, and downgrade attempts behave when one signing system fails?
 - Does the conservative suite need HQC as a third component, and what final standard and parameter set would allow it to graduate from this draft?
 - What do the default and conservative suites cost over Tor and constrained links, and is the added diversity worth the extra handshake loss and latency?

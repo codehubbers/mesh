@@ -11,7 +11,7 @@ Language-neutral test vectors for [WIRE_FORMAT.md](../WIRE_FORMAT.md). They are 
 
 - Byte strings are lowercase hex.
 - A nonce is a string: `0x` plus 16 lowercase hex digits, for example `"0x0000000000040001"`. This is the integer value in big-endian notation, so epoch and sequence can be read off directly (here epoch 4, sequence 1). The string form is used because a 64-bit value does not fit a JSON number safely. On the wire the nonce is little-endian; `cells.json` shows those bytes.
-- Every vector has an `id`, a `comment`, and a `spec_ref`. `spec_ref` lists the WIRE_FORMAT.md requirement IDs the vector checks, comma-separated, for example `"WIRE-112, WIRE-114"`.
+- Every vector has an `id`, a `comment`, and a `spec_ref`. `spec_ref` lists the WIRE_FORMAT.md requirement IDs the vector checks, comma-separated, for example `"WIRE-112, WIRE-114"`. Until PR [#35](https://github.com/codehubbers/mesh/pull/35) lands the `[WIRE-NNN]` tags in `WIRE_FORMAT.md`, these IDs are provisional placeholders.
 - `flags` name the declared choices a vector's outcome depends on. Each flag is explained in the file's `notes`.
 - `parameters` in each file header declares every value or behavior that the spec leaves open. The vectors are correct relative to these choices. See [Spec gaps](#spec-gaps).
 
@@ -136,16 +136,23 @@ The spec does not fix the following choices. The vector files declare each one i
 
 ## Spec issues found while writing the vectors
 
-- **The count trigger can break the `+1` receiver cap.** The message-count trigger has no liveness hold. Suppose more than 2^16 consecutive cells are lost, or a timer advance is followed by 2^16 sends during an outage. The receiver is then 2 or more epochs behind and drops every cell as `drop_epoch_jump` until the hourly re-handshake. Required case 6 therefore holds only for a burst that crosses a single boundary.
-- **The liveness hold does not keep timer drift at `+1` either.** The hold measures the reverse direction: a peer cell that authenticates proves the peer is alive, not that the peer has received any cell of the sender's current epoch. Two consequences follow.
+Several of these overlap with the Quint model findings in [`model/FINDINGS.md`](../model/FINDINGS.md) ([#33](https://github.com/codehubbers/mesh/pull/33)) and the follow-up spec and implementation PRs ([#32](https://github.com/codehubbers/mesh/pull/32), [#40](https://github.com/codehubbers/mesh/pull/40), [#41](https://github.com/codehubbers/mesh/pull/41)).
+
+- **The count trigger can break the `+1` receiver cap (`F1` in [`model/FINDINGS.md`](../model/FINDINGS.md)).** The message-count trigger has no liveness hold. Suppose more than 2^16 consecutive cells are lost, or a timer advance is followed by 2^16 sends during an outage. The receiver is then 2 or more epochs behind and drops every cell as `drop_epoch_jump` until the hourly re-handshake. Required case 6 therefore holds only for a burst that crosses a single boundary. Tracked as an open question in [WIRE_FORMAT.md](../WIRE_FORMAT.md#open-questions) ([#32](https://github.com/codehubbers/mesh/pull/32)); [#41](https://github.com/codehubbers/mesh/pull/41) proposes gating both triggers on an epoch ACK.
+- **The liveness hold does not keep timer drift at `+1` either (`F2`–`F3` in [`model/FINDINGS.md`](../model/FINDINGS.md)).** The hold measures the reverse direction: a peer cell that authenticates proves the peer is alive, not that the peer has received any cell of the sender's current epoch. Three consequences follow.
   - In case 7, suppose liveness returns before any `E + 1` cell reaches the receiver: a reverse cell arrives first, or the first forward cells after the outage are lost. The sender then releases its held jump to `E + 2`, and the receiver, still at `E`, drops `(E + 2) << 16` as `drop_epoch_jump` until the hourly re-handshake. `tx-outage-liveness-hold` and `rx-outage-recovery` pass only because `0x80003` is delivered before the `peer_authenticated` event at t=421000. Releasing the jump at the next send instead fails the same way.
   - With asymmetric loss, where every forward cell is lost but reverse cells keep arriving, `peer_live` becomes true again in every epoch. The sender then advances once per interval, with no bound.
+  - With no loss at all, a side that receives but does not send for two timer intervals keeps passing the hold. It advances twice without sending a cell, so its first cell afterwards is two epochs ahead and is dropped as `drop_epoch_jump`.
 
-  The spec's claim that the hold "bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact" therefore holds only for a symmetric outage, and only when an `E + 1` cell is delivered before liveness returns.
-- **"Lockstep" in THREAT_MODEL.md.** Under "Notes on session keys", THREAT_MODEL.md says "Rekey has to happen in lockstep. Both sides must rekey at the same point." WIRE_FORMAT.md, by contrast, makes rekey per-direction and wire-driven, so that receiver-side lockstep is not needed.
-- **The rate limit is also a denial-of-service lever.** An attacker who can inject cells can use up the `next_key` failure budget and delay a genuine epoch transition for one window (shown by `rx-next-key-rate-limit`). The spec does not weigh this trade-off.
+  The spec's claim that the hold "bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact" therefore holds only for a symmetric outage, and only when an `E + 1` cell is delivered before liveness returns. Also tracked in [WIRE_FORMAT.md](../WIRE_FORMAT.md#open-questions) ([#32](https://github.com/codehubbers/mesh/pull/32)) and [#41](https://github.com/codehubbers/mesh/pull/41).
+- **"Lockstep" in THREAT_MODEL.md (`F9` in [`model/FINDINGS.md`](../model/FINDINGS.md)).** At the time these vectors were written, THREAT_MODEL.md said "Rekey has to happen in lockstep. Both sides must rekey at the same point." WIRE_FORMAT.md, by contrast, makes rekey per-direction and wire-driven, so that receiver-side lockstep is not needed; [#32](https://github.com/codehubbers/mesh/pull/32) updated [THREAT_MODEL.md](../THREAT_MODEL.md) to match.
+- **The rate limit is also a denial-of-service lever (`F4` in [`model/FINDINGS.md`](../model/FINDINGS.md)).** An attacker who can inject cells can use up the `next_key` failure budget and delay a genuine epoch transition for one window (shown by `rx-next-key-rate-limit`). Tracked as an open question in [WIRE_FORMAT.md](../WIRE_FORMAT.md#open-questions) ([#32](https://github.com/codehubbers/mesh/pull/32)); [#40](https://github.com/codehubbers/mesh/pull/40) proposes removing the failure limit and caching `next_key` once per epoch.
 - **Required case 1 says "sending 2^16 messages".** The vectors start the sender at sequence `0xFFFE` instead of emitting 65536 events. This exercises the same boundary.
 - **Required case 5 says stale keys are "never reused".** With crypto abstracted, key identity is not modeled. The vectors show that the cache is empty (`next_key_epoch` is `null`) after a commit and after a re-handshake, and that a cell for the old session's epoch is never checked against a cached key.
+
+## License
+
+The conformance vector JSON files and JSON Schemas in this directory are licensed under the [Apache License 2.0](../LICENSE), matching the code workspace so external implementations can reuse them directly. This documentation (`vectors/README.md`) is licensed under [CC BY 4.0](../LICENSE.docs).
 
 ## Author
 

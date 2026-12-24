@@ -123,7 +123,7 @@ The payload encoding and the starting parameter values are still open (see below
 
 - **[WIRE-109]** Forward epoch jumps are capped at `current_epoch + 1` (larger jumps are dropped before decryption).
 - **[WIRE-110]** The receiver derives `next_key` speculatively, caches it, and rate-limits failed verification attempts against it.
-- **[WIRE-111]** Directional session state (`current_epoch`, active key, and active replay window) is mutated **only** after AEAD authentication succeeds. A forged future nonce costs at most one cached AEAD check and causes no state change.
+- **[WIRE-111]** Directional session state (`current_epoch`, active key, and active replay window) is mutated **only** after AEAD authentication succeeds. A forged future nonce costs at most one cached AEAD check and changes no `current_epoch`, active key or replay window; the only state it can touch is the `next_key` cache and the failure count of WIRE-110.
 
 ### Previous-key grace window
 

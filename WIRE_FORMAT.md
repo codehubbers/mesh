@@ -49,7 +49,7 @@ The plaintext type byte only answers one question: is this a handshake, a transp
 
 ## Padding
 
-Everything leaves the wire at 1200 bytes, handshakes included. Noise handshake messages have recognizable fixed lengths; padding them to cell size removes the most obvious fingerprint. **[WIRE-040]** Handshake padding also has a second property worth stating: a responder never sends more bytes than it received, so the handshake cannot be used as an amplification reflector.
+Everything leaves the wire at 1200 bytes, handshakes included. Noise handshake messages have recognizable fixed lengths; padding them to cell size removes the most obvious fingerprint. **[WIRE-040]** Handshake padding also has a second property worth stating: a responder never sends more bytes than it received, so the handshake cannot be used as an amplification reflector. The rule applies per handshake flight: a responder flight has no more cells than the initiator flight it answers, and because every cell has the same size, no more bytes. Under suite 2 the rule is met by the byte budget before the source is verified and by initiator padding after it ([SUITE_2.md](SUITE_2.md#cookie-and-amplification-budget)).
 
 **[WIRE-041]** Inside a transport cell, the first 2 bytes of the sealed payload are the payload length. The receiver strips everything past that point after decryption.
 

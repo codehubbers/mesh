@@ -15,7 +15,7 @@ Each section has its own block of IDs, starting at a multiple of ten (the rekey 
 1. **[WIRE-001]** Every cell on the wire has exactly the cell size set by its version (1200 bytes in version 1). No exceptions, including handshakes.
 2. **[WIRE-002]** The version byte selects a whole parameter set. There is no per-parameter negotiation anywhere.
 3. **[WIRE-003]** Plaintext header fields are authenticated as associated data of the sealed payload, so a relay can route a cell it cannot read, and any tampering with the header fails the AEAD at the next hop that holds the key (provisional for relay cells: see the open questions).
-4. If a number here turns out to be wrong, we bump the version. We do not special case.
+4. **[WIRE-004]** If a number here turns out to be wrong, we bump the version. We do not special case.
 
 ## Version 1 parameter set
 
@@ -116,8 +116,7 @@ The payload encoding and the starting parameter values are still open (see below
 ### Sender-driven rekey triggers (count and timer)
 
 - **[WIRE-106]** **Message-count trigger:** after sending the 2^16-th message in an epoch (sequence `0xFFFF`), the sender unconditionally calls `Rekey()` and starts the next epoch at sequence `0` (`nonce = (current_epoch + 1) << 16`).
-- **[WIRE-107]** **Timer trigger (with liveness hold):** the 2-minute rekey timer is local to each sender direction. When the timer fires before 2^16 messages are sent on that direction, the sender advances to the next epoch (`nonce = (current_epoch + 1) << 16` and `Rekey()`) **only if** it has received at least one authenticated cell from the peer since entering `current_epoch` (proving peer liveness). If no peer cell has been authenticated during `current_epoch` (e.g., during a network outage), the sender holds the timer jump until peer liveness resumes. This bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact.
-- A direction whose peer sends nothing back (no data, acknowledgements or dummy cells) therefore rekeys only on the count trigger until the next full re-handshake.
+- **[WIRE-107]** **Timer trigger (with liveness hold):** the 2-minute rekey timer is local to each sender direction. When the timer fires before 2^16 messages are sent on that direction, the sender advances to the next epoch (`nonce = (current_epoch + 1) << 16` and `Rekey()`) **only if** it has received at least one authenticated cell from the peer since entering `current_epoch` (proving peer liveness). If no peer cell has been authenticated during `current_epoch` (e.g., during a network outage), the sender holds the timer jump until peer liveness resumes. This bounds timer-driven drift to at most `+1` epoch regardless of outage duration while keeping the `+1` receiver cap intact. A direction whose peer sends nothing back (no data, acknowledgements or dummy cells) therefore rekeys only on the count trigger until the next full re-handshake.
 - **[WIRE-108]** **Receiver clock rule:** the receiver **never** rekeys an incoming direction on its own local clock; incoming epoch transitions are strictly wire-driven by the first authenticated cell from the new epoch.
 
 ### Authenticated transition and DoS bounds

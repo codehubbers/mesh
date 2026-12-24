@@ -134,7 +134,8 @@ The payload encoding and the starting parameter values are still open (see below
 
 ### Required test vectors
 
-Any implementation must cover at minimum:
+Any implementation must cover at minimum the vectors below. Each "Checks" list names the requirements a vector is designed to test. The lists are not a coverage matrix: a vector also depends on others, such as WIRE-102 for its starting state.
+
 1. **Count-triggered epoch boundary:** sending 2^16 messages in an epoch triggers `Rekey()` and advances the sender to `(current_epoch + 1) << 16` (sequence `0`), with the receiver transitioning cleanly on the first cell of the new epoch. Checks WIRE-101, WIRE-105, WIRE-106, WIRE-108.
 2. **Delayed in-window cell:** an out-of-order old-epoch cell arriving before the grace cap is checked against the old epoch's replay window before decryption and authenticates against `prev_key`. Checks WIRE-112, WIRE-114.
 3. **Expired grace cap:** an old-epoch cell arriving after the grace cap fails closed as a replay, with both `prev_key` and the old replay window already discarded. An old-epoch cell accepted earlier in the grace window does not move the expiry. Checks WIRE-014, WIRE-112, WIRE-113, WIRE-115.

@@ -6,7 +6,9 @@ This document is deliberately small. It says what a cell looks like on the wire,
 
 ## Conventions
 
-A statement tagged **[WIRE-nnn]** is a normative requirement. Test vectors, models and code cite requirements by these IDs. An ID is never reused or renumbered: when a requirement is removed, its ID is retired, and a changed requirement keeps its ID only if its meaning stays the same. A tag covers the text from the tag to the end of its paragraph or list item. Untagged text is explanation.
+A statement tagged **[WIRE-nnn]** is a normative requirement. Test vectors, models and code cite requirements by these IDs. An ID is never reused or renumbered: when a requirement is removed, its ID is retired, and a changed requirement keeps its ID only if its meaning stays the same. A tag covers the text from the tag to the next tag or to the end of its paragraph or list item, whichever comes first. Untagged text is explanation.
+
+Each section has its own block of IDs, starting at a multiple of ten (the rekey section starts at 100 and needs more than ten). A new requirement takes the next unused number in its section's block, so IDs may stop being in document order. Unused numbers are reserved for their section: they are never used to renumber existing requirements.
 
 ## Ground rules
 

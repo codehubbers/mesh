@@ -21,10 +21,11 @@ This decision depends on [ADR 0002](0002-minimal-ack-reliability-for-v0.md), whi
 
 ### Leaving an epoch needs an acknowledgement
 
-- A sender's current epoch E is acknowledged once the sender authenticates, in this session, an acknowledgement that names a nonce it sent with `nonce >> 16 == E`. ADR 0002 acknowledgements already name the nonce, so no new field is needed.
-- The sender ignores acknowledgements for other epochs and clears the acknowledged state on every epoch entry. Completing the handshake does not acknowledge epoch 0. A reverse cell without such an acknowledgement proves nothing about forward delivery.
+- A sender's current epoch E is acknowledged once it has sent at least one cell in E and then authenticates, in this session, a cell in which the peer confirms that it accepted a cell of E. How a cell carries that confirmation is part of the ADR 0002 encoding.
+- The sender ignores confirmations of other epochs and clears the acknowledged state on every epoch entry. Completing the handshake does not acknowledge epoch 0. A reverse cell without such a confirmation proves nothing about forward delivery.
 - When the timer is due, the sender advances only if E is acknowledged, and otherwise holds. This replaces the liveness hold (WIRE-107 in [#35](https://github.com/codehubbers/mesh/pull/35)).
-- The ADR 0002 encoding is still open. This decision needs one property from it: the receiver acknowledges at least one cell of every epoch it accepts, including an epoch with only acknowledgement-only or dummy cells. Otherwise keepalives (test vector 7) and a direction that only acknowledges never release an epoch.
+- The ADR 0002 encoding is still open. This decision needs one property from whatever format lands: the receiver confirms every epoch it accepts, including an epoch with only acknowledgement-only or dummy cells. Otherwise keepalives (test vector 7) and a direction that only acknowledges never release an epoch.
+- An acknowledgement of the inner `data_seq`, as discussed in [#15](https://github.com/codehubbers/mesh/discussions/15#discussioncomment-20253755), does not have this property on its own: a `data_seq` can be retransmitted in a later epoch, and acknowledgement-only and dummy cells carry none. An epoch echo, where cells going back carry the highest epoch the receiver has authenticated, does ([#15](https://github.com/codehubbers/mesh/discussions/15#discussioncomment-20673324)). `WIRE_FORMAT.md` and ADR 0002 still describe acknowledgements that name a nonce, so they need to agree with the encoding #15 settles on.
 
 ### An unacknowledged epoch ends in a re-handshake
 

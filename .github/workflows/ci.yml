@@ -28,5 +28,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate vector schemas
         run: |
-          npx --yes ajv-cli@5 validate --spec=draft2020 -s vectors/schema/cells.schema.json -d vectors/cells.json
-          npx --yes ajv-cli@5 validate --spec=draft2020 -s vectors/schema/rekey.schema.json -d vectors/rekey.json
+          npx --yes ajv-cli@5 validate --spec=draft2020 --strict-types=true -s vectors/schema/cells.schema.json -d vectors/cells.json
+          npx --yes ajv-cli@5 validate --spec=draft2020 --strict-types=true -s vectors/schema/rekey.schema.json -d vectors/rekey.json

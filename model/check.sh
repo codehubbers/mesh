@@ -79,6 +79,14 @@ expect ok        $E epoch_guarded        -  propNoDeadStall
 echo "== epoch.qnt: ADR 0005 (acknowledged advance, re-handshake at an unacknowledged epoch end)"
 ADR5=(propNoStrand propOneAhead propNoDeadStall)
 expect ok        $E epoch_fix_adr5             -  "${ADR5[@]}" propNoGenuineRateLimitDrop "${EPOCH_INV[@]}"
+expect violation $E epoch_adr5_w_noRehs        epoch_adr5_w_noRehs        propNoDeadStall
+expect violation $E epoch_adr5_w_ackNotCleared epoch_adr5_w_ackNotCleared propNoStrand
+expect violation $E epoch_adr5_w_ackAnyEpoch   epoch_adr5_w_ackAnyEpoch   propNoStrand
+expect violation $E epoch_adr5_w_ackAnySession epoch_adr5_w_ackAnySession propOneAhead
+expect violation $E epoch_adr5_w_hsAcksEpoch0  epoch_adr5_w_hsAcksEpoch0  propOneAhead
+expect ok        $E epoch_adr5_w_hsAcksEpoch0  -  propNoStrand propNoDeadStall
+expect ok        $E epoch_adr5_ws_lateAckCancels -  "${ADR5[@]}" "${EPOCH_INV[@]}"
+expect ok        $E epoch_adr5_ws_sealThenCheck  -  "${ADR5[@]}" "${EPOCH_INV[@]}"
 fi
 
 if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
@@ -117,7 +125,7 @@ fi
 log=$(mktemp)
 echo "== deterministic scenarios (quint test): vectors, witnesses, findings"
 for spec in epoch_vectors.qnt:epoch_vectors epoch_vectors.qnt:epoch_fix_vectors \
-            epoch_vectors.qnt:epoch_adr5_vectors \
+            epoch_vectors.qnt:epoch_adr5_vectors epoch_vectors.qnt:epoch_adr5_w_vectors \
             cookie_vectors.qnt:cookie_vectors cookie_vectors.qnt:cookie_loose_vectors \
             cookie_vectors.qnt:cookie_persource_vectors; do
   f=${spec%%:*}; m=${spec##*:}

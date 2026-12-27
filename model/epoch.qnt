@@ -937,3 +937,97 @@ module epoch_fix_adr5 {
                     REHS_ON_STALL = true, LATE_ACK_KEEPS_REHS = true,
                     CHECK_BEFORE_SEAL = true).*
 }
+
+// ---------------------------------------------------------------
+// ADR 0005 weakened variants: each drops one rule of the ADR.
+// ---------------------------------------------------------------
+
+// A1: the gate without the re-handshake (as epoch_fix_echo). Target: propNoDeadStall.
+module epoch_adr5_w_noRehs {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = false,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A2: the acknowledged state survives Rekey(). Target: propNoStrand.
+module epoch_adr5_w_ackNotCleared {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = false,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A3: a confirmation of any epoch acknowledges the current one. Target: propNoStrand.
+module epoch_adr5_w_ackAnyEpoch {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = false,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A4: the re-handshake keeps the reverse keys, so confirmations sealed in an
+// older session still count. Target: propNoStrand.
+module epoch_adr5_w_ackAnySession {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = false,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A5: completing the handshake acknowledges epoch 0. Target: propOneAhead.
+// propNoStrand still holds (FINDINGS, ADR 0005).
+module epoch_adr5_w_hsAcksEpoch0 {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = false,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A6: a later acknowledgement cancels the pending re-handshake. Expected to
+// keep every property: a genuine acknowledgement makes Rekey() safe in this
+// model (FINDINGS, ADR 0005).
+module epoch_adr5_ws_lateAckCancels {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = false,
+                    CHECK_BEFORE_SEAL = true).*
+}
+
+// A7: the alternative in the ADR: seal M-1 first, then check at seq M, so an
+// acknowledgement arriving in between counts. Expected to keep every
+// property (FINDINGS, ADR 0005).
+module epoch_adr5_ws_sealThenCheck {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true,
+                    ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true,
+                    HS_NO_ACK = true,
+                    REHS_ON_STALL = true,
+                    LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = false).*
+}

@@ -76,6 +76,9 @@ echo "== epoch.qnt: proposed fix (echo hold)"
 expect ok        $E epoch_fix_echo       -  propNoStrand "${EPOCH_INV[@]}"
 expect violation $E epoch_fix_echo       finding_fix_echo_stall  propNoDeadStall
 expect ok        $E epoch_guarded        -  propNoDeadStall
+echo "== epoch.qnt: ADR 0005 (acknowledged advance, re-handshake at an unacknowledged epoch end)"
+ADR5=(propNoStrand propOneAhead propNoDeadStall)
+expect ok        $E epoch_fix_adr5             -  "${ADR5[@]}" propNoGenuineRateLimitDrop "${EPOCH_INV[@]}"
 fi
 
 if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
@@ -114,6 +117,7 @@ fi
 log=$(mktemp)
 echo "== deterministic scenarios (quint test): vectors, witnesses, findings"
 for spec in epoch_vectors.qnt:epoch_vectors epoch_vectors.qnt:epoch_fix_vectors \
+            epoch_vectors.qnt:epoch_adr5_vectors \
             cookie_vectors.qnt:cookie_vectors cookie_vectors.qnt:cookie_loose_vectors \
             cookie_vectors.qnt:cookie_persource_vectors; do
   f=${spec%%:*}; m=${spec##*:}

@@ -653,3 +653,287 @@ module epoch_fix_echo {
                CLEAR_PREV_ON_REHS = true,
                ECHO_HOLD = true).*
 }
+
+// ---------------------------------------------------------------
+// ADR 0005 (proposed, not in the spec): acknowledgement-gated epoch
+// advance, a full re-handshake at the end of an unacknowledged epoch, and
+// an unlimited next_key check. Source: docs/adr/0005-ack-gated-epoch-advance.md
+// (PR #47).
+//
+// The receive pipeline, the forward network, the adversary and the clock
+// are the epoch module's, imported as B with the spec guards. This module
+// replaces the sender's two triggers and the reverse direction:
+//
+//   - The reverse direction is a set `rev` of cells in flight. They can be
+//     lost, delayed and reordered. Each carries the session it was sealed
+//     in and the highest epoch the receiver had accepted a cell of in that
+//     session when it was sent, or -1 if none (the #15 epoch echo, with -1
+//     for "nothing accepted yet").
+//   - The sender's epoch E is acknowledged once it has sent a cell in E and
+//     then authenticates a reverse cell of this session that confirms E.
+//     Confirmations of other epochs are ignored, and the acknowledged state
+//     is cleared on every epoch entry. The handshake does not acknowledge
+//     epoch 0.
+//   - The check runs before seq M-1 (0xFFFF) is sealed. If E is
+//     acknowledged, the sender seals M-1 and calls Rekey() in one step. If
+//     not, it seals nothing more in E and a re-handshake is pending. A later
+//     acknowledgement does not cancel it.
+//   - The timer advances only if E is acknowledged. There is no liveness
+//     hold.
+//   - A re-handshake is one atomic step: new session id, both directions
+//     reset, so reverse cells of the old session no longer authenticate.
+//   - The receiver has no next_key rate limit: RL is set above the step
+//     bound, so the counter never reaches it. next_key is cached once per
+//     epoch, as in the base model.
+//
+// Each flag below is true for the ADR as written. The instances that set
+// one to false are the weakened variants.
+// ---------------------------------------------------------------
+module epoch_adr5 {
+  const RL: int                    // next_key failures allowed per tick
+  const CLEAR_ACK_ON_ENTRY: bool   // acknowledged state cleared on every epoch entry
+  const ACK_SAME_EPOCH: bool       // confirmations of other epochs are ignored
+  const ACK_SAME_SESSION: bool     // re-handshake replaces the reverse keys too
+  const HS_NO_ACK: bool            // completing the handshake does not ack epoch 0
+  const REHS_ON_STALL: bool        // an unacknowledged epoch end starts a re-handshake
+  const LATE_ACK_KEEPS_REHS: bool  // a later acknowledgement does not cancel it
+  const CHECK_BEFORE_SEAL: bool    // the check runs before seq M-1 is sealed
+
+  import epoch(M = 2, REKEY_T = 3, GRACE = 2, W = 2, RL = RL,
+               MAX_EPOCH = 4, MAX_TIME = 12, MAX_GEN = 2,
+               CAP_PLUS_ONE = true, AUTH_BEFORE_MUTATE = true,
+               OLD_WINDOW = true, OLD_WINDOW_UPDATE = true,
+               GRACE_NONEXTEND = true, LIVENESS_HOLD = true,
+               CLEAR_NEXT_ON_COMMIT = true, CLEAR_NEXT_ON_REHS = true,
+               CLEAR_PREV_ON_REHS = true, ECHO_HOLD = false) as B
+
+  pure val M = 2
+  pure val MAX_EPOCH = 4
+  pure val MAX_GEN = 2
+
+  // A reverse cell: its session and the epoch it confirms (-1 = none).
+  type RevCell = { gen: int, conf: int }
+
+  var ack: bool            // the sender's current epoch is acknowledged
+  var rehsPending: bool    // a re-handshake has been started and not yet run
+  var rev: Set[RevCell]    // reverse cells in flight
+
+  action keepA = all { ack' = ack, rehsPending' = rehsPending, rev' = rev }
+
+  action keepB(name: str): bool = all {
+    B::tx' = B::tx, B::rx' = B::rx, B::now' = B::now, B::revUp' = B::revUp,
+    B::inflight' = B::inflight, B::advKnown' = B::advKnown, B::keepGhosts(name),
+  }
+
+  // Rekey(): the next epoch starts at seq 0 and its timer restarts.
+  pure def enter(t: B::TState, now: int): B::TState =
+    { ...t, epoch: t.epoch + 1, seq: 0, epochStart: now, peerSeen: false }
+
+  // The last sequence number the sender may reach in an epoch before the
+  // check. Under CHECK_BEFORE_SEAL the check comes before seq M-1 is sealed;
+  // otherwise (the alternative in the ADR) M-1 is sealed first and the
+  // check runs at seq M.
+  pure val END_SEQ = if (CHECK_BEFORE_SEAL) M - 1 else M
+
+  val ackAfterEntry = if (CLEAR_ACK_ON_ENTRY) false else ack
+
+  // Seal the next cell of the current epoch.
+  val sendGuard = not(rehsPending) and B::tx.seq < END_SEQ
+  action send = all { sendGuard, B::send, keepA }
+
+  // End of an acknowledged epoch: seal M-1 (if not yet sealed) and Rekey()
+  // in one step.
+  val rekeyGuard =
+    B::tx.seq == END_SEQ and ack and not(rehsPending) and B::tx.epoch < MAX_EPOCH
+  action endRekey = all {
+    rekeyGuard,
+    val c = { gen: B::tx.gen, epoch: B::tx.epoch, seq: M - 1, genuine: true }
+    val sealed = if (CHECK_BEFORE_SEAL) Set(c) else Set()
+    all {
+      B::tx' = enter(B::tx, B::now),
+      B::inflight' = B::inflight.union(sealed),
+      B::advKnown' = B::advKnown.union(sealed),
+      B::rx' = B::rx, B::now' = B::now, B::revUp' = B::revUp,
+      B::keepGhosts("endRekey"),
+      ack' = ackAfterEntry, rehsPending' = false, rev' = rev,
+    }
+  }
+
+  // End of an unacknowledged epoch: seal nothing more in it and start a
+  // full re-handshake at once.
+  val stallGuard =
+    REHS_ON_STALL and B::tx.seq == END_SEQ and not(ack) and not(rehsPending)
+  action endStall = all {
+    stallGuard, keepB("endStall"),
+    ack' = ack, rehsPending' = true, rev' = rev,
+  }
+
+  // Timer trigger: advance only if the current epoch is acknowledged.
+  val timerGuard = B::timerExpired and ack and not(rehsPending)
+  action timerRekey = all {
+    timerGuard,
+    B::tx' = { ...enter(B::tx, B::now), timerJumps: B::tx.timerJumps + 1 },
+    B::rx' = B::rx, B::now' = B::now, B::revUp' = B::revUp,
+    B::inflight' = B::inflight, B::advKnown' = B::advKnown,
+    B::keepGhosts("timerRekey"),
+    ack' = ackAfterEntry, rehsPending' = rehsPending, rev' = rev,
+  }
+
+  // What the receiver confirms: the highest epoch it has accepted a cell of
+  // in its session, or -1 if none. rx.hi >= 0 iff a cell of rx.epoch was
+  // accepted (RX0 and a re-handshake set hi = -1; a commit sets hi = seq).
+  val rxConf = if (B::rx.hi >= 0) B::rx.epoch else -1
+
+  // The peer seals a reverse cell carrying its confirmation.
+  action peerSend = all {
+    B::revUp, keepB("peerSend"),
+    ack' = ack, rehsPending' = rehsPending,
+    rev' = rev.union(Set({ gen: B::rx.gen, conf: rxConf })),
+  }
+
+  // The sender receives reverse cell r. It authenticates only in its own
+  // session (unless the reverse keys survive a re-handshake).
+  action peerRecv(r: RevCell): bool =
+    val authentic = r.gen == B::tx.gen or not(ACK_SAME_SESSION)
+    val confirms = authentic and B::tx.seq > 0
+                   and (if (ACK_SAME_EPOCH) r.conf == B::tx.epoch else r.conf >= 0)
+    val name = if (not(authentic)) "peerRecvStale"
+               else if (confirms and rehsPending) "lateAck"
+               else if (confirms) "ack"
+               else "peerRecv"
+    all {
+      rev.contains(r), rev' = rev.exclude(Set(r)),
+      B::tx' = if (authentic) { ...B::tx, peerSeen: true, timerJumps: 0 } else B::tx,
+      B::rx' = B::rx, B::now' = B::now, B::revUp' = B::revUp,
+      B::inflight' = B::inflight, B::advKnown' = B::advKnown, B::keepGhosts(name),
+      ack' = (ack or confirms),
+      rehsPending' = (rehsPending and (LATE_ACK_KEEPS_REHS or not(confirms))),
+    }
+
+  action loseRev(r: RevCell): bool = all {
+    rev.contains(r), rev' = rev.exclude(Set(r)),
+    keepB("loseRev"), ack' = ack, rehsPending' = rehsPending,
+  }
+
+  // Full re-handshake, atomic: new session id, both directions reset, nonces
+  // restart at 0. Reverse cells of the old session stay in flight.
+  action reHandshakeAs(name: str): bool =
+    val g = B::tx.gen + 1
+    all {
+      B::tx' = { ...B::TX0, gen: g, epochStart: B::now },
+      B::rx' = { ...B::RX0, gen: g, graceStart: B::now, commitTime: B::now },
+      B::now' = B::now, B::revUp' = B::revUp,
+      B::inflight' = B::inflight, B::advKnown' = B::advKnown,
+      B::keepGhosts(name),
+      ack' = not(HS_NO_ACK), rehsPending' = false, rev' = rev,
+    }
+  // The hourly re-handshake, bounded for exploration.
+  action hourlyRehs = all { B::tx.gen < MAX_GEN, reHandshakeAs("reHandshake") }
+  // The re-handshake started at an unacknowledged epoch end. Not bounded by
+  // MAX_GEN, so a pending re-handshake can always run.
+  action stallRehs = all { rehsPending, reHandshakeAs("stallRehs") }
+
+  action init = all {
+    B::init, ack' = not(HS_NO_ACK), rehsPending' = false, rev' = Set(),
+  }
+
+  action step = any {
+    send, send, endRekey, endStall, timerRekey,
+    peerSend, peerSend,
+    all { rev != Set(), nondet r = rev.oneOf() peerRecv(r) },
+    all { rev != Set(), nondet r = rev.oneOf() peerRecv(r) },
+    all { rev != Set(), nondet r = rev.oneOf() loseRev(r) },
+    all { B::toggleRev, keepA },
+    all { B::tick, keepA }, all { B::tick, keepA },
+    hourlyRehs, stallRehs,
+    all { B::inflight != Set(), nondet c = B::inflight.oneOf()
+          nondet d = Set(true, false).oneOf()
+          B::deliver(c, d), keepA },
+    all { B::inflight != Set(), nondet c = B::inflight.oneOf()
+          B::deliver(c, false), keepA },
+    all { B::inflight != Set(), nondet c = B::inflight.oneOf() B::lose(c), keepA },
+    all { B::advKnown != Set(), nondet c = B::advKnown.oneOf() B::advReplay(c), keepA },
+    {
+      nondet g = 0.to(MAX_GEN).oneOf()
+      nondet e = 0.to(MAX_EPOCH + 2).oneOf()
+      nondet s = 0.to(M - 1).oneOf()
+      all { B::advForge(g, e, s), keepA }
+    },
+  }
+
+  // Names for deterministic runs (epoch_vectors.qnt): the base state and
+  // the network actions, each keeping this module's variables.
+  val tx = B::tx
+  val rx = B::rx
+  val inflight = B::inflight
+  val advKnown = B::advKnown
+  val lastRx = B::lastRx
+  val lastAction = B::lastAction
+  val stranded = B::stranded
+  action deliver(c: B::Cell, dup: bool): bool = all { B::deliver(c, dup), keepA }
+  action lose(c: B::Cell): bool = all { B::lose(c), keepA }
+
+  // ------------------------------------------------ properties
+  // The base model's invariants and properties, under their own names.
+  val invCapPlusOne = B::invCapPlusOne
+  val invAuthOnlyMutation = B::invAuthOnlyMutation
+  val invNoReplay = B::invNoReplay
+  val invGraceCap = B::invGraceCap
+  val invTimerDrift = B::invTimerDrift
+  val invNextKeyFresh = B::invNextKeyFresh
+  val invPrevScoped = B::invPrevScoped
+  val invAcceptOnlyAuth = B::invAcceptOnlyAuth
+  val propNoStrand = B::propNoStrand
+  val propNoGenuineRateLimitDrop = B::propNoGenuineRateLimitDrop
+
+  // P-ahead (ADR 0005, Consequences): the sender is never more than one
+  // epoch ahead of the highest epoch the receiver has accepted a cell of in
+  // this session (-1 if none). Ground truth from the ghost set of accepted
+  // nonces, not from the sender's acknowledged state.
+  val rxAcceptedEpoch =
+    B::acceptedEver.fold(-1, (m, k) => if (k._1 == B::tx.gen and k._2 > m) k._2 else m)
+  val propOneAhead = B::tx.epoch <= rxAcceptedEpoch + 1
+
+  // An acknowledgement of the sender's epoch can still arrive over the
+  // honest network: the receiver already accepted a cell of it, such a cell
+  // is in flight, or a reverse cell confirming it is in flight. Adversary
+  // replay is not counted, as in the base propNoDeadStall.
+  val ackReachable =
+    rxConf == B::tx.epoch
+    or B::inflight.exists(c => c.gen == B::tx.gen and c.epoch == B::tx.epoch)
+    or rev.exists(r => r.gen == B::tx.gen and r.conf == B::tx.epoch)
+
+  // P-stall, the ADR 0005 analogue of epoch::propNoDeadStall: the sender is
+  // at the end of its epoch, no sender step is enabled (send, Rekey(),
+  // timer, start of a re-handshake), no re-handshake is pending, and no
+  // acknowledgement can arrive. The direction is dead until the hourly
+  // re-handshake.
+  val senderBlocked =
+    not(sendGuard) and not(rekeyGuard) and not(stallGuard) and not(timerGuard)
+  val deadStall =
+    B::tx.gen == B::rx.gen and B::tx.seq == END_SEQ and B::tx.epoch < MAX_EPOCH
+    and senderBlocked and not(rehsPending) and not(ackReachable)
+  val propNoDeadStall = not(deadStall)
+
+  // ------------------------------------------ non-vacuity observations
+  observation obsRxEpoch2 = B::rx.epoch >= 2
+  observation obsTxEpoch2 = B::tx.epoch >= 2
+  observation obsEndRekey = B::lastAction == "endRekey"
+  observation obsTimerRekey = B::lastAction == "timerRekey"
+  observation obsEndStall = B::lastAction == "endStall"
+  observation obsStallRehs = B::lastAction == "stallRehs"
+  observation obsLateAck = B::lastAction == "lateAck"
+  observation obsStaleRevDropped = B::lastAction == "peerRecvStale"
+  observation obsNewSessionCommit = B::rx.gen >= 1 and B::lastRx.kind == "commit"
+  observation obsForgedNextChecked = B::lastRx.kind == "authFailNext"
+}
+
+// ADR 0005 as written. Targets: propNoStrand, propOneAhead and
+// propNoDeadStall hold, with all guarded invariants.
+module epoch_fix_adr5 {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true, ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true, HS_NO_ACK = true,
+                    REHS_ON_STALL = true, LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).*
+}

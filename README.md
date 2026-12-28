@@ -28,8 +28,8 @@ You don't need to be a cryptographer. Reading papers, comparing existing protoco
 
 ## License
 
-Code, including the Rust workspace, is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file carries attribution and travels with distributions.
+Code, including the Rust workspace and the conformance vector JSON files and schemas under `vectors/`, is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file carries attribution and travels with distributions.
 
-Protocol documents (`THREAT_MODEL.md`, `WIRE_FORMAT.md`, `SUITE_2.md`, `GOALS.md`, and the files under `docs/`) are licensed under [CC BY 4.0](LICENSE.docs), so anyone can build a compatible implementation with attribution.
+Protocol documents (`THREAT_MODEL.md`, `WIRE_FORMAT.md`, `SUITE_2.md`, `GOALS.md`, `vectors/README.md`, and the files under `docs/`) are licensed under [CC BY 4.0](LICENSE.docs), so anyone can build a compatible implementation with attribution.
 
 Contributions are made under the same terms and are certified with a DCO sign-off; see [CONTRIBUTING.md](CONTRIBUTING.md).

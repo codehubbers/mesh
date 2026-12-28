@@ -105,8 +105,8 @@ impl Receiver {
         if epoch == current + 1 {
             self.next_key_epoch = Some(epoch);
             if !auth_ok {
-                // "A forged future nonce costs at most one cached AEAD check
-                // and causes no state change."
+                // "A forged future nonce costs at most one cached AEAD check,
+                // and the only state it can change is the next_key cache."
                 return (Verdict::DropAuthFail, AeadKey::Next);
             }
             // "incoming epoch transitions are strictly wire-driven by the

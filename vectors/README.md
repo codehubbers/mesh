@@ -125,7 +125,7 @@ The spec does not fix the following choices. The vector files declare each one i
 4. **Grace boundary instant.** `prev_key` is gone at `t_ms >= commit + 10000` (`expired_at_deadline`). A cell at exactly the deadline is a replay.
 5. **Number of retained previous epochs.** One (`retained_prev_epochs = 1`). A second transition inside the grace cap discards the older prev epoch at once.
 6. **When `next_key` is derived.** Lazily, on the first cell that claims `current_epoch + 1` (`next_key_derivation = "lazy"`). The key stays cached after a failed check and is cleared on commit or re-handshake. An eager implementation would show a different `next_key_epoch`, but the same verdicts.
-7. **Repeated failed checks.** The cached key remains available for every eligible cell. See `rx-next-key-cache`.
+7. **Repeated failed checks.** The cached key stays available: every cell that claims `current_epoch + 1` gets its own check, whatever earlier checks returned. See `rx-next-key-cache`.
 8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then comes the replay window (current or prev epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
 9. **Timer boundary.** The rekey timer is due when `t_ms - epoch_started_at_ms >= 120000` (`due_at_interval`).
 10. **ACK scope.** A matching `epoch_ack` can release a held timer immediately. Each epoch starts unacknowledged. Echoes for an unsent epoch are ignored.

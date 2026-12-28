@@ -32,7 +32,7 @@
     "SinglePrevSlot": "Verdicts depend on parameters.retained_prev_epochs = 1: a new transition discards the older prev epoch immediately.",
     "TimerBoundary": "Verdicts depend on parameters.timer_boundary: the timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
     "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the epoch_ack event itself.",
-    "NextKeyCache": "Each eligible next-epoch cell gets one check against the same cached key."
+    "NextKeyCache": "Each cell that claims current_epoch + 1 gets one check against the same cached key, whatever earlier checks returned."
   },
   "number_of_tests": 13,
   "tests": [

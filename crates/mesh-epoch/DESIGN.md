@@ -110,7 +110,7 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 | Attack or Network Fault | What Breaks Without Defense | Enforced Invariant | Exact Rust Symbol (file:item) | Deterministic Test (test_fn) |
 | --- | --- | --- | --- | --- |
 | Cells lost across a key change | Receiver stays on the old key | The first genuine cell of the next epoch moves it | `src/receiver.rs:Receiver::open_next` | `vector_6_cross_boundary_burst_loss` |
-| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. One check per eligible cell, one derivation per epoch | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
+| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. One check per cell, one derivation per epoch | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
 | Forged cell, further ahead | Unbounded key derivation | Dropped before the cipher | `src/receiver.rs:Receiver::open` | `vector_4_forged_future_epoch` |
 | Replay in the current epoch | Data delivered twice | Dropped before decryption | `src/replay.rs:ReplayWindow::check` | `replay_window_edge`, `ring_matches_a_set_model` |
 | Replay of an old-epoch cell | Delivered again after the key change | The old window is kept, checked and updated | `src/receiver.rs:Epoch::open` | `vector_2_delayed_in_window_cell` |

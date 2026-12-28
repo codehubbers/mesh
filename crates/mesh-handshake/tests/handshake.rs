@@ -25,8 +25,8 @@ fn run(mut on_wire: impl FnMut(u8, &mut [u8; CELL_SIZE])) -> Outcome {
         Cell::parse(&bytes).map_err(|_| Error::UnexpectedCell)
     };
 
-    let (alice, msg1) = Initiator::start(&key(ALICE_PRIVATE), SESSION_ID)?;
-    let (bob, msg2) = Responder::accept(&key(BOB_PRIVATE), &deliver(1, msg1)?)?;
+    let (mut alice, msg1) = Initiator::start(&key(ALICE_PRIVATE), SESSION_ID)?;
+    let (mut bob, msg2) = Responder::accept(&key(BOB_PRIVATE), &deliver(1, msg1)?)?;
     let (alice, msg3) = alice.finish(&deliver(2, msg2)?)?;
     let bob = bob.finish(&deliver(3, msg3)?)?;
     Ok((alice, bob))
@@ -71,7 +71,7 @@ fn prologue_covers_the_first_header() {
         last = n;
         bytes[4] ^= 1;
     });
-    assert_eq!(result, Err(Error::Noise(snow::Error::Decrypt)));
+    assert_eq!(result, Err(Error::Noise));
     assert_eq!(last, 2);
 }
 
@@ -102,9 +102,25 @@ fn changed_payload_is_rejected() {
 }
 
 #[test]
+fn bad_cell_does_not_end_the_handshake() {
+    let (mut alice, msg1) = Initiator::start(&key(ALICE_PRIVATE), SESSION_ID).unwrap();
+    let (mut bob, msg2) = Responder::accept(&key(BOB_PRIVATE), &msg1).unwrap();
+
+    // Right header, garbage payload.
+    let mut garbage = msg1;
+    garbage.payload_mut().fill(0xAA);
+
+    assert!(alice.finish(&garbage).is_err());
+    let (alice, msg3) = alice.finish(&msg2).unwrap();
+    assert!(bob.finish(&garbage).is_err());
+    let bob = bob.finish(&msg3).unwrap();
+    assert_eq!(alice.handshake_hash, bob.handshake_hash);
+}
+
+#[test]
 fn reflected_cell_is_rejected() {
-    let (alice, msg1) = Initiator::start(&key(ALICE_PRIVATE), SESSION_ID).unwrap();
-    let (bob, msg2) = Responder::accept(&key(BOB_PRIVATE), &msg1).unwrap();
+    let (mut alice, msg1) = Initiator::start(&key(ALICE_PRIVATE), SESSION_ID).unwrap();
+    let (mut bob, msg2) = Responder::accept(&key(BOB_PRIVATE), &msg1).unwrap();
     assert!(alice.finish(&msg1).is_err());
     assert!(bob.finish(&msg2).is_err());
 }

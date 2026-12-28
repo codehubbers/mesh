@@ -7,6 +7,12 @@
 //! Initiator::finish  <-- e, ee, s, es -----
 //!                    --- s, se ----------->  Responder::finish
 //! ```
+//!
+//! # Known limits
+//!
+//! - `snow` does not wipe its keys on drop, so they can stay in memory.
+//! - Needs `alloc`, and `getrandom` for randomness. Bare metal builds have to
+//!   give `getrandom` a custom backend.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -24,38 +30,25 @@ const MSG1_SIZE: usize = KEY_SIZE;
 const MSG2_SIZE: usize = 2 * KEY_SIZE + 2 * TAG_SIZE;
 const MSG3_SIZE: usize = KEY_SIZE + 2 * TAG_SIZE;
 
-/// Why a handshake stopped.
-#[derive(Debug, PartialEq)]
+/// Why a handshake step failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not a handshake cell of this session.
     UnexpectedCell,
-    /// Noise rejected the message.
-    Noise(snow::Error),
+    /// The Noise handshake failed.
+    Noise,
 }
 
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::UnexpectedCell => f.write_str("not a handshake cell of this session"),
-            Self::Noise(_) => f.write_str("noise handshake failed"),
+            Self::Noise => f.write_str("noise handshake failed"),
         }
     }
 }
 
-impl core::error::Error for Error {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        match self {
-            Self::UnexpectedCell => None,
-            Self::Noise(error) => Some(error),
-        }
-    }
-}
-
-impl From<snow::Error> for Error {
-    fn from(error: snow::Error) -> Self {
-        Self::Noise(error)
-    }
-}
+impl core::error::Error for Error {}
 
 /// A finished handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,17 +72,22 @@ impl Initiator {
         session_id: [u8; ROUTING_CONTEXT_SIZE],
     ) -> Result<(Self, Cell), Error> {
         let cell = empty_cell(&session_id);
-        let noise = builder(private_key, cell.header())?.build_initiator()?;
+        let noise = builder(private_key, cell.header())
+            .and_then(Builder::build_initiator)
+            .map_err(|_| Error::Noise)?;
         let mut handshake = Handshake { noise, session_id };
         let msg1 = handshake.send(MSG1_SIZE)?;
         Ok((Self(handshake), msg1))
     }
 
     /// Reads the second cell, returns the third.
-    pub fn finish(mut self, msg2: &Cell) -> Result<(Session, Cell), Error> {
+    ///
+    /// After an error, drop the cell and wait for the real one. Check
+    /// `peer_key` before you send the third cell: it tells the peer who you are.
+    pub fn finish(&mut self, msg2: &Cell) -> Result<(Session, Cell), Error> {
         self.0.receive(msg2)?;
         let msg3 = self.0.send(MSG3_SIZE)?;
-        Ok((self.0.into_session(), msg3))
+        Ok((self.0.session(), msg3))
     }
 }
 
@@ -100,7 +98,9 @@ pub struct Responder(Handshake);
 impl Responder {
     /// Reads the first cell, returns the second. The peer is not proven yet.
     pub fn accept(private_key: &[u8; KEY_SIZE], msg1: &Cell) -> Result<(Self, Cell), Error> {
-        let noise = builder(private_key, msg1.header())?.build_responder()?;
+        let noise = builder(private_key, msg1.header())
+            .and_then(Builder::build_responder)
+            .map_err(|_| Error::Noise)?;
         let session_id = *msg1.routing_context();
         let mut handshake = Handshake { noise, session_id };
         handshake.receive(msg1)?;
@@ -108,10 +108,10 @@ impl Responder {
         Ok((Self(handshake), msg2))
     }
 
-    /// Reads the third cell.
-    pub fn finish(mut self, msg3: &Cell) -> Result<Session, Error> {
+    /// Reads the third cell. After an error, drop it and wait for the real one.
+    pub fn finish(&mut self, msg3: &Cell) -> Result<Session, Error> {
         self.0.receive(msg3)?;
-        Ok(self.0.into_session())
+        Ok(self.0.session())
     }
 }
 
@@ -125,7 +125,9 @@ impl Handshake {
     fn send(&mut self, message_size: usize) -> Result<Cell, Error> {
         let mut cell = empty_cell(&self.session_id);
         let padding = &[0; PAYLOAD_SIZE][message_size..];
-        self.noise.write_message(padding, cell.payload_mut())?;
+        self.noise
+            .write_message(padding, cell.payload_mut())
+            .map_err(|_| Error::Noise)?;
         Ok(cell)
     }
 
@@ -137,11 +139,12 @@ impl Handshake {
             return Err(Error::UnexpectedCell);
         }
         self.noise
-            .read_message(cell.payload(), &mut [0; PAYLOAD_SIZE])?;
+            .read_message(cell.payload(), &mut [0; PAYLOAD_SIZE])
+            .map_err(|_| Error::Noise)?;
         Ok(())
     }
 
-    fn into_session(self) -> Session {
+    fn session(&self) -> Session {
         let peer_key = self.noise.get_remote_static().expect("XX sends both keys");
         let hash = self.noise.get_handshake_hash();
         Session {
@@ -155,11 +158,11 @@ impl Handshake {
 fn builder<'a>(
     private_key: &'a [u8; KEY_SIZE],
     first_header: &'a [u8; HEADER_SIZE],
-) -> Result<Builder<'a>, Error> {
+) -> Result<Builder<'a>, snow::Error> {
     // The first header has no key yet, so the prologue protects it.
-    Ok(Builder::new(NOISE_NAME.parse()?)
+    Builder::new(NOISE_NAME.parse()?)
         .local_private_key(private_key)?
-        .prologue(first_header)?)
+        .prologue(first_header)
 }
 
 fn empty_cell(session_id: &[u8; ROUTING_CONTEXT_SIZE]) -> Cell {

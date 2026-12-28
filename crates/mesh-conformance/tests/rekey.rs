@@ -181,6 +181,15 @@ struct Sender {
     state: SenderState,
 }
 
+/// What one event did, next to the new state.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SenderOutcome {
+    emitted: Option<u64>,
+    rekeyed: bool,
+    timer_held: bool,
+    rehandshake_required: bool,
+}
+
 impl Sender {
     /// Enter the next epoch: "starts the next epoch at sequence 0
     /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the ACK
@@ -196,8 +205,16 @@ impl Sender {
         t_ms - self.state.epoch_started_at_ms >= self.spec.rekey_interval_ms
     }
 
-    /// Returns (emitted nonce, rekeyed, timer_held).
-    fn on_event(&mut self, t_ms: u64, event: &SenderEvent) -> (Option<u64>, bool, bool) {
+    fn on_event(&mut self, t_ms: u64, event: &SenderEvent) -> SenderOutcome {
+        let stopped = SenderOutcome {
+            rehandshake_required: true,
+            ..SenderOutcome::default()
+        };
+        // "Once it has stopped, a later confirmation does not cancel the
+        // re-handshake."
+        if self.state.next_seq.is_none() {
+            return stopped;
+        }
         let mut rekeys = 0;
         if let SenderEvent::EpochAck { epoch, .. } = event {
             self.state.epoch_acked |=
@@ -209,11 +226,11 @@ impl Sender {
         }
         let mut emitted = None;
         if matches!(event, SenderEvent::Send { .. }) {
-            let seq = self.state.next_seq.expect("trace must end at re-handshake");
+            let seq = self.state.next_seq.expect("checked above");
             let last = seq == self.spec.messages_per_epoch - 1;
             if last && !self.state.epoch_acked {
                 self.state.next_seq = None;
-                return (None, false, false);
+                return stopped;
             }
             emitted = Some((self.state.current_epoch << self.spec.epoch_shift) | seq);
             if last {
@@ -225,7 +242,12 @@ impl Sender {
         }
         assert!(rekeys <= 1, "at most one Rekey() per event");
         let held = self.timer_due(t_ms) && !self.state.epoch_acked;
-        (emitted, rekeys == 1, held)
+        SenderOutcome {
+            emitted,
+            rekeyed: rekeys == 1,
+            timer_held: held,
+            rehandshake_required: false,
+        }
     }
 }
 
@@ -288,11 +310,13 @@ fn run_sender(id: &str, spec: SpecParameters, initial: SenderState, events: &[Se
         | SenderEvent::Tick { t_ms, expect, .. }
         | SenderEvent::EpochAck { t_ms, expect, .. }) = event;
         check_monotonic(id, &mut last, *t_ms);
-        let (emitted, rekeyed, held) = tx.on_event(*t_ms, event);
-        let want = expect.emitted_nonce.as_deref().map(parse_nonce);
-        assert_eq!(emitted, want, "{id} event {index}: emitted_nonce");
-        assert_eq!(rekeyed, expect.rekeyed, "{id} event {index}: rekeyed");
-        assert_eq!(held, expect.timer_held, "{id} event {index}: timer_held");
+        let want = SenderOutcome {
+            emitted: expect.emitted_nonce.as_deref().map(parse_nonce),
+            rekeyed: expect.rekeyed,
+            timer_held: expect.timer_held,
+            rehandshake_required: expect.rehandshake_required,
+        };
+        assert_eq!(tx.on_event(*t_ms, event), want, "{id} event {index}");
         assert_eq!(tx.state, expect.state, "{id} event {index}: state");
     }
 }
@@ -361,11 +385,8 @@ fn every_vector_is_well_formed_and_all_required_cases_are_covered() {
             cases.entry(*case).or_default().insert(role);
         }
     }
-    // WIRE_FORMAT.md "Required test vectors" lists seven cases.
-    assert_eq!(
-        cases.keys().copied().collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7]
-    );
+    // WIRE_FORMAT.md "Required test vectors" lists twelve cases.
+    assert!(cases.keys().copied().eq(1..=12), "{:?}", cases.keys());
     // Cases 1 and 7 constrain both the sender and the receiver.
     for case in [1, 7] {
         assert_eq!(cases[&case].len(), 2, "case {case} needs both roles");

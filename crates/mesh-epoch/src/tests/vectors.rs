@@ -4,7 +4,9 @@
 //! starting nonces and cipher instrumentation stay private to this test.
 use super::required_vectors::{cell, forged, sender_from};
 use super::{Probe, SESSION, at, key_at, pattern};
-use crate::{Instant, Nonce, Reject, params::Params, receiver::Receiver, replay::REPLAY_WINDOW};
+use crate::{
+    Instant, Nonce, Reject, SendError, params::Params, receiver::Receiver, replay::REPLAY_WINDOW,
+};
 use mesh_conformance::rekey::*;
 use std::format;
 
@@ -121,29 +123,25 @@ fn send(id: &str, initial: SenderState, events: std::vec::Vec<SenderEvent>) {
     ));
     for (i, event) in events.into_iter().enumerate() {
         let epoch = tx.state().current_epoch;
-        let (emitted, expect) = match event {
+        let (result, expect) = match event {
             SenderEvent::Send { t_ms, expect, .. } => {
-                let emitted = match tx.seal(&pattern(), at(t_ms)) {
-                    Ok(cell) => Some(cell.nonce()),
-                    Err(crate::SendError::RehandshakeRequired) => None,
-                    Err(e) => panic!("{id} event {i}: {e:?}"),
-                };
-                (emitted, expect)
+                let sealed = tx.seal(&pattern(), at(t_ms));
+                (sealed.map(|cell| Some(cell.nonce())), expect)
             }
-            SenderEvent::Tick { t_ms, expect, .. } => {
-                tx.tick(at(t_ms)).unwrap();
-                (None, expect)
-            }
+            SenderEvent::Tick { t_ms, expect, .. } => (tx.tick(at(t_ms)).map(|_| None), expect),
             SenderEvent::EpochAck {
                 epoch,
                 t_ms,
                 expect,
                 ..
-            } => {
-                tx.on_epoch_ack(epoch, at(t_ms)).unwrap();
-                (None, expect)
-            }
+            } => (tx.on_epoch_ack(epoch, at(t_ms)).map(|_| None), expect),
         };
+        let (emitted, stopped) = match result {
+            Ok(emitted) => (emitted, false),
+            Err(SendError::RehandshakeRequired) => (None, true),
+            Err(e) => panic!("{id} event {i}: {e:?}"),
+        };
+        assert_eq!(stopped, expect.rehandshake_required, "{id} event {i}");
         let s = tx.state();
         assert_eq!(
             emitted,

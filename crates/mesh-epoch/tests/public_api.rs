@@ -31,7 +31,9 @@ fn seal(from: &mut Duplex, fill: u8, now: u64) -> Cell {
 fn a_session_survives_its_first_timed_rekey() -> Result<(), SendError> {
     let (mut a, mut b) = pair();
     let sent = seal(&mut a, 0, 0);
-    let echo = b.open(&sent, at(0)).unwrap().nonce().epoch();
+    assert_eq!(b.epoch_echo(), None);
+    b.open(&sent, at(0)).unwrap();
+    let echo = b.epoch_echo().unwrap();
     // Test-only encoding. The framing layer owns the actual ACK format.
     let mut ack = [0; PLAINTEXT_SIZE];
     ack[..8].copy_from_slice(&echo.to_le_bytes());

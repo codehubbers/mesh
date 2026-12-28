@@ -297,6 +297,13 @@ impl<C: TransportCipher> Receiver<C> {
 }
 
 impl<C> Receiver<C> {
+    /// The highest epoch a cell was accepted in, or `None` before the first.
+    pub(crate) fn epoch_echo(&self) -> Option<u64> {
+        // Entering an epoch takes an accepted cell, so only epoch 0 can be
+        // current with nothing accepted in it.
+        self.current.window.highest().map(Nonce::epoch)
+    }
+
     /// The non-secret state.
     pub(crate) fn state(&self) -> ReceiverState {
         let previous = self.previous.as_ref();

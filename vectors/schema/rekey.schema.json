@@ -97,7 +97,7 @@
         "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
         "required_case": {
           "description": "Number of the WIRE_FORMAT.md 'Required test vectors' item this vector covers, or null for an extra vector.",
-          "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 7 }, { "type": "null" }]
+          "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 12 }, { "type": "null" }]
         },
         "comment": { "$ref": "#/$defs/comment" },
         "spec_ref": { "$ref": "#/$defs/spec_ref" },
@@ -196,11 +196,26 @@
       "required": ["current_epoch", "next_seq", "epoch_started_at_ms", "epoch_acked"],
       "properties": {
         "current_epoch": { "$ref": "#/$defs/epoch" },
-        "next_seq": { "type": ["integer","null"], "minimum": 0, "maximum": 65535 },
+        "next_seq": {
+          "description": "Sequence number of the next cell. A value above 0 in initial_state means that many cells of the epoch were already sent. null means the epoch ended without an acknowledgement.",
+          "type": ["integer", "null"], "minimum": 0, "maximum": 65535
+        },
         "epoch_started_at_ms": { "$ref": "#/$defs/t_ms" },
         "epoch_acked": {
           "description": "The peer acknowledged this sending epoch.",
           "type": "boolean"
+        }
+      }
+    },
+    "sender_stopped": {
+      "description": "An event after which next_seq is null: the epoch ended without an acknowledgement.",
+      "type": "object",
+      "properties": {
+        "expect": {
+          "type": "object",
+          "properties": {
+            "state": { "type": "object", "properties": { "next_seq": { "type": "null" } } }
+          }
         }
       }
     },
@@ -221,21 +236,31 @@
             "emitted_nonce": { "$ref": "#/$defs/nonce" },
             "rekeyed": { "description": "Rekey() ran during this event.", "type": "boolean" },
             "timer_held": { "description": "After the event, the timer is due but held for lack of an epoch ACK.", "type": "boolean" },
+            "rehandshake_required": {
+              "description": "The event reports that only a full re-handshake helps. Present exactly when next_seq is null.",
+              "const": true
+            },
             "state": { "$ref": "#/$defs/sender_state" }
           }
         }
       },
       "allOf": [{
-        "if": { "properties": { "event": { "const": "epoch_ack" } } },
-        "then": { "required": ["epoch"] },
-        "else": { "not": { "required": ["epoch"] } }
-      }],
-      "if": { "properties": {
-        "event": { "const": "send" },
-        "expect": { "properties": { "state": { "properties": { "next_seq": { "type": "integer" } } } } }
-      } },
-      "then": { "properties": { "expect": { "required": ["emitted_nonce"] } } },
-      "else": { "properties": { "expect": { "not": { "required": ["emitted_nonce"] } } } }
+        "if": { "type": "object", "properties": { "event": { "const": "epoch_ack" } } },
+        "then": { "type": "object", "required": ["epoch"] },
+        "else": { "type": "object", "not": { "type": "object", "required": ["epoch"] } }
+      }, {
+        "if": { "$ref": "#/$defs/sender_stopped" },
+        "then": { "type": "object", "properties": { "expect": { "type": "object", "required": ["rehandshake_required"] } } },
+        "else": { "type": "object", "properties": { "expect": { "type": "object", "not": { "type": "object", "required": ["rehandshake_required"] } } } }
+      }, {
+        "if": {
+          "type": "object",
+          "properties": { "event": { "const": "send" } },
+          "not": { "$ref": "#/$defs/sender_stopped" }
+        },
+        "then": { "type": "object", "properties": { "expect": { "type": "object", "required": ["emitted_nonce"] } } },
+        "else": { "type": "object", "properties": { "expect": { "type": "object", "not": { "type": "object", "required": ["emitted_nonce"] } } } }
+      }]
     },
     "sender_test": {
       "allOf": [{ "$ref": "#/$defs/common" }],

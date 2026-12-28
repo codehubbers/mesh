@@ -188,6 +188,9 @@ pub struct SenderExpect {
     pub emitted_nonce: Option<String>,
     pub rekeyed: bool,
     pub timer_held: bool,
+    /// Present, and true, exactly when `next_seq` is null after the event.
+    #[serde(default)]
+    pub rehandshake_required: bool,
     pub state: SenderState,
 }
 

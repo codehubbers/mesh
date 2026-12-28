@@ -29,7 +29,8 @@ impl core::error::Error for SharedKey {}
 /// One session: an outgoing and an incoming direction, with the parameters of
 /// wire version 1.
 ///
-/// Pass authenticated ACKs to [`Duplex::on_epoch_ack`]. On
+/// Tell the peer [`Duplex::epoch_echo`] in outgoing cells, and pass what it
+/// tells you to [`Duplex::on_epoch_ack`]. On
 /// [`SendError::RehandshakeRequired`], immediately start a new handshake.
 ///
 /// The caller owns the clock and the life of the session:
@@ -75,11 +76,22 @@ impl Duplex {
         self.0.seal(plaintext, now)
     }
 
-    /// Report an epoch echoed by the peer in a fresh authenticated ACK.
+    /// The epoch to confirm to the peer: the highest one in which this side has
+    /// accepted a cell, or `None` before the first cell.
     ///
-    /// Only pass the epoch parsed from an accepted payload in this session.
-    /// The enclosing cell's nonce belongs to the opposite direction. Stale,
-    /// future and unsent epochs cannot authorize a transition. Runs the timer.
+    /// [`ReceiverState::current_epoch`] is not a substitute. It is 0 from the
+    /// start, so echoing it would confirm epoch 0 with nothing received. While
+    /// this is `None`, outgoing cells have to say that nothing is confirmed.
+    pub fn epoch_echo(&self) -> Option<u64> {
+        self.0.receiver.epoch_echo()
+    }
+
+    /// Reports an epoch the peer confirmed in an authenticated cell.
+    ///
+    /// Only pass the peer's [`Duplex::epoch_echo`], parsed from the payload of a
+    /// cell that [`Duplex::open`] accepted in this session. The nonce of that
+    /// cell belongs to the opposite direction. Stale, future and unsent epochs
+    /// cannot authorize a transition. Runs the timer.
     pub fn on_epoch_ack(&mut self, epoch: u64, now: Instant) -> Result<TimerOutcome, SendError> {
         self.0.receiver.tick(now);
         self.0.sender.on_epoch_ack(epoch, now)

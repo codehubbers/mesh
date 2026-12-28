@@ -34,7 +34,7 @@
     "HeldTimerRelease": "Verdicts depend on parameters.held_timer_release: a held timer jump runs on the epoch_ack event itself.",
     "NextKeyCache": "Each cell that claims current_epoch + 1 gets one check against the same cached key, whatever earlier checks returned."
   },
-  "number_of_tests": 13,
+  "number_of_tests": 17,
   "tests": [
     {
       "id": "tx-count-trigger",
@@ -650,7 +650,7 @@
     {
       "id": "rx-next-key-cache",
       "role": "receiver",
-      "required_case": null,
+      "required_case": 11,
       "comment": "Four failed checks do not suppress the first genuine next-epoch cell. A duplicate still fails the replay check.",
       "spec_ref": "WIRE-110, WIRE-111",
       "flags": [
@@ -1068,7 +1068,7 @@
       ]
     },
     {
-      "id": "tx-outage-liveness-hold",
+      "id": "tx-outage-ack-hold",
       "role": "sender",
       "required_case": 7,
       "comment": "Only an ACK for epoch 8 releases the held timer after the outage. A delayed echo for epoch 7 has no effect.",
@@ -1288,7 +1288,7 @@
       "id": "rx-outage-recovery",
       "role": "receiver",
       "required_case": 7,
-      "comment": "The peer of tx-outage-liveness-hold. Everything from 0x70101 to 0x80002 is lost. The first cell after the outage, 0x80003, is exactly one epoch ahead and commits immediately; no stall until the hourly re-handshake. The next transition replaces the single prev slot, so a late epoch-7 cell is then a replay.",
+      "comment": "The peer of tx-outage-ack-hold. Everything from 0x70101 to 0x80002 is lost. The first cell after the outage, 0x80003, is exactly one epoch ahead and commits immediately; no stall until the hourly re-handshake. The next transition replaces the single prev slot, so a late epoch-7 cell is then a replay.",
       "spec_ref": "WIRE-107, WIRE-109",
       "flags": [
         "SinglePrevSlot"
@@ -1504,9 +1504,386 @@
       ]
     },
     {
+      "id": "tx-lost-epoch",
+      "role": "sender",
+      "required_case": 8,
+      "comment": "Every cell of epoch 4 is lost. The peer can only confirm epoch 3, so the timer holds, and the count limit ends the epoch in a re-handshake. The sender never enters epoch 5.",
+      "spec_ref": "WIRE-106, WIRE-107",
+      "flags": [
+        "TimerBoundary"
+      ],
+      "initial_state": {
+        "current_epoch": 4,
+        "next_seq": 65533,
+        "epoch_started_at_ms": 0,
+        "epoch_acked": false
+      },
+      "events": [
+        {
+          "event": "epoch_ack",
+          "epoch": 3,
+          "t_ms": 1000,
+          "comment": "A confirmation of the epoch before has no effect.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 65533,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 2000,
+          "expect": {
+            "emitted_nonce": "0x000000000004fffd",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 65534,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "comment": "Timer due, epoch 4 not confirmed: hold.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 65534,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 120001,
+          "expect": {
+            "emitted_nonce": "0x000000000004fffe",
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 65535,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 120002,
+          "comment": "Sequence 65535 is not sealed. A re-handshake starts instead.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "rehandshake_required": true,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": null,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tx-resume-race",
+      "role": "sender",
+      "required_case": 9,
+      "comment": "After an outage the peer's first cell arrives before it has accepted anything from epoch 8. It can only confirm epoch 7, so the timer stays held until epoch 8 is confirmed.",
+      "spec_ref": "WIRE-107, WIRE-109",
+      "flags": [
+        "TimerBoundary",
+        "HeldTimerRelease"
+      ],
+      "initial_state": {
+        "current_epoch": 7,
+        "next_seq": 256,
+        "epoch_started_at_ms": 0,
+        "epoch_acked": false
+      },
+      "events": [
+        {
+          "event": "epoch_ack",
+          "epoch": 7,
+          "t_ms": 10000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 7,
+              "next_seq": 256,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": true
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 0,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 130000,
+          "comment": "Lost in the outage.",
+          "expect": {
+            "emitted_nonce": "0x0000000000080000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 240000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 7,
+          "t_ms": 300000,
+          "comment": "The peer is heard first. Leaving epoch 8 now would strand the direction.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 300001,
+          "comment": "Arrives, and moves the peer to epoch 8.",
+          "expect": {
+            "emitted_nonce": "0x0000000000080001",
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 8,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 8,
+          "t_ms": 300100,
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 9,
+              "next_seq": 0,
+              "epoch_started_at_ms": 300100,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 300101,
+          "expect": {
+            "emitted_nonce": "0x0000000000090000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 9,
+              "next_seq": 1,
+              "epoch_started_at_ms": 300100,
+              "epoch_acked": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tx-one-way-loss",
+      "role": "sender",
+      "required_case": 10,
+      "comment": "Cells keep arriving from the peer, but from epoch 5 on none of ours reach it. The sender advances once and then holds, however many cells it hears.",
+      "spec_ref": "WIRE-107, WIRE-109",
+      "flags": [
+        "TimerBoundary",
+        "HeldTimerRelease"
+      ],
+      "initial_state": {
+        "current_epoch": 4,
+        "next_seq": 256,
+        "epoch_started_at_ms": 0,
+        "epoch_acked": false
+      },
+      "events": [
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 60000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 256,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": true
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 0,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 120001,
+          "comment": "Lost, like every later cell.",
+          "expect": {
+            "emitted_nonce": "0x0000000000050000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 180000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 240000,
+          "comment": "Timer due. The peer is alive but has not confirmed epoch 5: hold.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 1,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 300000,
+          "expect": {
+            "emitted_nonce": "0x0000000000050001",
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 360000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 480000,
+          "comment": "Three intervals after the last rekey, still one epoch ahead.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 5,
+              "next_seq": 2,
+              "epoch_started_at_ms": 120000,
+              "epoch_acked": false
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "tx-count-unacknowledged",
       "role": "sender",
-      "comment": "Without an ACK stop before sealing sequence 65535. A null next_seq requires a fresh handshake.",
+      "required_case": 12,
+      "comment": "An unacknowledged epoch ends before sequence 65535 is sealed. Nothing that happens later cancels the re-handshake, not even a confirmation of the epoch.",
       "spec_ref": "WIRE-101, WIRE-105, WIRE-106, WIRE-108",
       "flags": [],
       "initial_state": {
@@ -1534,9 +1911,59 @@
         {
           "event": "send",
           "t_ms": 1001,
+          "comment": "Not sealed: epoch 3 is not confirmed.",
           "expect": {
             "rekeyed": false,
             "timer_held": false,
+            "rehandshake_required": true,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": null,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 3,
+          "t_ms": 1002,
+          "comment": "The confirmation comes too late.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "rehandshake_required": true,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": null,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "comment": "Nothing is held, because no timer can take the sender out of this state.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "rehandshake_required": true,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": null,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 120001,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "rehandshake_required": true,
             "state": {
               "current_epoch": 3,
               "next_seq": null,
@@ -1545,8 +1972,134 @@
             }
           }
         }
+      ]
+    },
+    {
+      "id": "tx-ack-ignored",
+      "role": "sender",
+      "required_case": null,
+      "comment": "Only a confirmation of the current epoch counts, and only once a cell was sent in it.",
+      "spec_ref": "WIRE-107",
+      "flags": [
+        "TimerBoundary",
+        "HeldTimerRelease"
       ],
-      "required_case": null
+      "initial_state": {
+        "current_epoch": 3,
+        "next_seq": 0,
+        "epoch_started_at_ms": 0,
+        "epoch_acked": false
+      },
+      "events": [
+        {
+          "event": "epoch_ack",
+          "epoch": 3,
+          "t_ms": 1000,
+          "comment": "Nothing was sent in epoch 3 yet.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 0,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "send",
+          "t_ms": 2000,
+          "expect": {
+            "emitted_nonce": "0x0000000000030000",
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 1,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 3000,
+          "comment": "A later epoch.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 1,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 2,
+          "t_ms": 4000,
+          "comment": "An earlier epoch.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 1,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "tick",
+          "t_ms": 120000,
+          "expect": {
+            "rekeyed": false,
+            "timer_held": true,
+            "state": {
+              "current_epoch": 3,
+              "next_seq": 1,
+              "epoch_started_at_ms": 0,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 3,
+          "t_ms": 120001,
+          "expect": {
+            "rekeyed": true,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 0,
+              "epoch_started_at_ms": 120001,
+              "epoch_acked": false
+            }
+          }
+        },
+        {
+          "event": "epoch_ack",
+          "epoch": 4,
+          "t_ms": 120002,
+          "comment": "The rule applies again after every epoch entry.",
+          "expect": {
+            "rekeyed": false,
+            "timer_held": false,
+            "state": {
+              "current_epoch": 4,
+              "next_seq": 0,
+              "epoch_started_at_ms": 120001,
+              "epoch_acked": false
+            }
+          }
+        }
+      ]
     }
   ]
 }

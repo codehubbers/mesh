@@ -99,7 +99,8 @@ impl<C: TransportCipher> Sender<C> {
 
     /// Starts at an arbitrary nonce.
     ///
-    /// Only tests begin mid-session.
+    /// Only tests begin mid-session. A sequence above 0 stands for that many
+    /// cells already sent in the epoch, so a confirmation of it counts at once.
     pub(crate) fn starting_at(
         cipher: C,
         key: TransportKey,

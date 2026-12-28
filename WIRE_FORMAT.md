@@ -16,7 +16,7 @@ This document is deliberately small. It says what a cell looks like on the wire,
 Version 1 is the internal interoperability and test suite ([SUITE_2.md section 1](SUITE_2.md#1-suite-selection)). [ADR 0003](docs/adr/0003-v0-milestone-runs-on-wire-version-1.md) proposes that the v0 milestone in [GOALS.md](GOALS.md) runs on it; version 2 in [SUITE_2.md](SUITE_2.md) is the proposed first public suite.
 
 - Cell size: 1200 bytes
-- Rekey: every 2 minutes or 2^16 messages, whichever comes first
+- Rekey: every 2 minutes or 2^16 messages, whichever comes first, but only once the peer has acknowledged the current epoch. An epoch that runs out of messages unacknowledged ends in a re-handshake instead ([sender-driven rekey triggers](#sender-driven-rekey-triggers-count-and-timer))
 - Re-handshake: every hour
 - Cipher suite: Noise (IK when the peer key is known, XX otherwise), ChaCha20-Poly1305, BLAKE2s. One fixed suite, no negotiation
 - Previous-key grace cap: 10 seconds (versioned parameter; non-extendable)
@@ -109,9 +109,11 @@ To avoid receiver-side lockstep and desynchronization under UDP packet loss, eac
 
 ### Sender-driven rekey triggers (count and timer)
 
-- **Epoch acknowledgement:** an authenticated ACK echoes the highest epoch in which the peer has accepted a transport cell in this direction and session. No echo is available before the first such cell. Ignore stale and future echoes and echoes for an epoch with no sent cells. Reset acknowledgement on every epoch entry. An authenticated reverse cell alone proves nothing about forward delivery.
-- **Message-count trigger:** before sealing sequence `0xFFFF`, require a matching ACK for the current epoch. Without one, stop sending immediately and initiate a fresh handshake, even if a late ACK arrives. Otherwise seal the last cell and advance to the next epoch at sequence zero. The reserved final nonce remains unavailable.
-- **Timer trigger:** when the two-minute timer is due, advance only if the current epoch has been acknowledged. Otherwise hold until the matching ACK arrives. Run the timer before sealing. Each transition restarts the timer, so either trigger leaves the sender at most one epoch ahead of the peer’s confirmed receive epoch.
+- **Epoch acknowledgement:** a sender's current epoch is acknowledged once it has sent at least one cell in that epoch and then authenticates, in this session, a cell in which the peer confirms that it accepted a cell of that epoch. The sender ignores confirmations of other epochs and clears the acknowledged state on every epoch entry. Completing the handshake does not acknowledge epoch 0. An authenticated reverse cell without such a confirmation proves nothing about forward delivery.
+- **Confirmation encoding:** how a cell carries the confirmation is part of the [ADR 0002](docs/adr/0002-minimal-ack-reliability-for-v0.md) encoding, which is still open. The expected form is an epoch echo: cells going back carry the highest epoch in which the receiver has accepted a cell ([discussion #15](https://github.com/codehubbers/mesh/discussions/15)). Whatever the form, the receiver must confirm every epoch it accepts, including one with only acknowledgement-only or dummy cells, and must be able to say that it has accepted nothing yet. The acknowledgements under [Data reliability](#data-reliability) name a nonce and have to change to match.
+- **Message-count trigger:** before it seals sequence `0xFFFF`, the sender checks that the current epoch is acknowledged. If it is, the sender seals that cell, calls `Rekey()` and starts the next epoch at sequence `0` (`nonce = (current_epoch + 1) << 16`). If it is not, the sender seals nothing more in that epoch and starts a full re-handshake at once. Once it has stopped, a later confirmation does not cancel the re-handshake.
+- **Timer trigger:** the 2-minute rekey timer is local to each sender direction and restarts on every epoch entry. When it is due, the sender advances only if the current epoch is acknowledged, and otherwise holds until it is. A due timer runs before the next cell is sealed.
+- With both triggers, the sender is never more than one epoch ahead of the epoch its peer has confirmed.
 - **Receiver clock rule:** the receiver **never** rekeys an incoming direction on its own local clock; incoming epoch transitions are strictly wire-driven by the first authenticated cell from the new epoch.
 
 ### Authenticated transition and DoS bounds
@@ -136,7 +138,12 @@ Any implementation must cover at minimum:
 4. **Forged future epoch:** an unauthenticated cell with `current_epoch + 1` consumes at most one cached AEAD verification and leaves `current_epoch` and active keys unchanged. A cell claiming `current_epoch + 2` is dropped before any AEAD check.
 5. **Stale cached-key disposal:** a speculatively cached `next_key` is zeroized/cleared on epoch commit and on full re-handshake, so stale speculative keys are never reused across transitions or sessions.
 6. **Cross-boundary burst loss:** dropping a contiguous burst of cells across a 2^16 boundary recovers cleanly on the first valid cell of the new epoch without stalling the direction.
-7. **Multi-interval outage recovery:** after an authenticated ACK for the sending epoch is received in epoch `E`, drop all traffic for two or more timer intervals (e.g., 5 minutes) while the sender continues sending low-volume cells or keepalives. Verify the sender advances at most once (to `E + 1`) and holds further timer jumps; when connectivity returns, the first valid cell from `E + 1` authenticates and transitions the receiver immediately without stalling until the hourly re-handshake.
+7. **Multi-interval outage recovery:** after epoch `E` is acknowledged, drop all traffic for two or more timer intervals (e.g., 5 minutes) while the sender continues sending low-volume cells or keepalives. Verify the sender advances at most once (to `E + 1`) and holds further timer jumps; when connectivity returns, the first valid cell from `E + 1` authenticates and transitions the receiver immediately without stalling until the hourly re-handshake.
+8. **Lost epoch:** every cell the sender sends in `E + 1` is lost, so the peer can only confirm `E`. Neither trigger takes the sender to `E + 2`: a due timer holds, and running out of sequence numbers ends in a re-handshake.
+9. **Resume race:** connectivity returns while the timer is held in `E + 1`, and the peer's first cell arrives before the peer has accepted anything from `E + 1`. That cell confirms at most `E`, so the timer stays held until a confirmation of `E + 1` arrives.
+10. **Asymmetric loss:** every cell the sender sends is lost while cells from the peer keep arriving for several timer intervals. The sender advances at most once and then holds, however many cells it authenticates.
+11. **Genuine cell after forgeries:** failed checks against the cached `next_key`, however many, do not stop a genuine cell of `current_epoch + 1` from committing.
+12. **End-of-epoch re-handshake:** a sender that reaches sequence `0xFFFF` in an unacknowledged epoch seals nothing more and requires a re-handshake. A confirmation that arrives after that does not cancel it.
 
 ## Open questions
 

@@ -3,7 +3,8 @@
 //! Two endpoints talk through a hostile network, from fixed seeds.
 //!
 //! The network loses, reorders, duplicates, replays, reflects, corrupts and
-//! forges cells, goes dark for a while, and the clock sometimes steps back.
+//! forges cells, goes dark for a while in one or both directions, and the clock
+//! sometimes steps back.
 //! For every delivery an oracle states the exact verdict WIRE_FORMAT.md calls
 //! for, so a receiver that wrongly drops good cells fails just like one that
 //! accepts bad ones.
@@ -63,7 +64,8 @@ struct World {
     in_flight: Vec<(usize, Wire)>,
     captured: Vec<(usize, Wire)>,
     now: u64,
-    dark_until: u64,
+    /// Until when the cells sent by endpoint i are lost.
+    dark_until: [u64; 2],
     seen: BTreeMap<String, u32>,
 }
 
@@ -119,7 +121,7 @@ impl World {
             in_flight: Vec::new(),
             captured: Vec::new(),
             now: 0,
-            dark_until: 0,
+            dark_until: [0; 2],
             seen: BTreeMap::new(),
         }
     }
@@ -148,11 +150,9 @@ impl World {
         let reading = self.read_clock(me);
         let before = self.ends[me].halves.sender.state();
         // Piggyback the highest epoch actually received on the reverse path.
-        let echo = self.ledgers[1 - me]
-            .accepted
-            .iter()
-            .max()
-            .map_or(u64::MAX, |n| n >> 16);
+        let echo = self.ledgers[1 - me].accepted.iter().max().map(|n| n >> 16);
+        assert_eq!(self.ends[me].halves.receiver.epoch_echo(), echo);
+        let echo = echo.unwrap_or(u64::MAX);
         plaintext[..8].copy_from_slice(&echo.to_le_bytes());
         let cell = match self.ends[me].halves.seal(&plaintext, at(reading)) {
             Ok(cell) => cell,
@@ -192,8 +192,13 @@ impl World {
         assert_eq!(after.epoch_acked, self.ends[me].acked);
 
         self.captured.push((me, *cell.as_bytes()));
-        if self.now < self.dark_until {
-            self.note("lost in outage");
+        if self.now < self.dark_until[me] {
+            let both = self.now < self.dark_until[1 - me];
+            self.note(if both {
+                "lost in outage"
+            } else {
+                "lost in one direction"
+            });
         } else {
             self.in_flight.push((1 - me, *cell.as_bytes()));
         }
@@ -375,7 +380,7 @@ impl World {
                 assert_eq!(
                     (sender_after.current_epoch, sender_after.epoch_acked),
                     (sender_before.current_epoch, sender_before.epoch_acked),
-                    "a rejected cell counted as liveness"
+                    "a rejected cell counted as an acknowledgement"
                 );
             }
         }
@@ -456,7 +461,7 @@ impl World {
         let toy = self.ends[0].cipher.toy;
         (self.session_id, self.ends, self.ledgers) = session(&mut self.rng, toy);
         self.now = 0;
-        self.dark_until = 0;
+        self.dark_until = [0; 2];
         self.note("re-handshake");
     }
 
@@ -485,8 +490,13 @@ impl World {
                 self.note("burst loss");
             }
             96 if self.rng.below(4) == 0 => {
-                self.dark_until = self.now + FAST.rekey_interval_ms * 3;
+                self.dark_until = [self.now + FAST.rekey_interval_ms * 3; 2];
                 self.note("outage");
+            }
+            97 if self.rng.below(4) == 0 => {
+                let me = self.rng.below(2);
+                self.dark_until[me] = self.now + FAST.rekey_interval_ms * 3;
+                self.note("one-way outage");
             }
             98 if self.rng.below(10) == 0 => self.rehandshake(),
             _ => {}
@@ -510,7 +520,7 @@ fn run(rounds: u64, steps: usize, toy: bool) -> BTreeMap<String, u32> {
 }
 
 /// Every one of these must actually happen, or the sweep proves nothing.
-const MUST_OCCUR: [&str; 19] = [
+const MUST_OCCUR: [&str; 21] = [
     "Ok(Current)",
     "Ok(Previous)",
     "Ok(Next)",
@@ -528,6 +538,8 @@ const MUST_OCCUR: [&str; 19] = [
     "held timer released",
     "burst loss",
     "lost in outage",
+    "one-way outage",
+    "lost in one direction",
     "clock stepped back",
     "re-handshake",
 ];

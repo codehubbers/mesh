@@ -97,7 +97,11 @@ So the key and its window are one value with one deadline, set at the commit. Fr
 
 The sender also changes keys every 2 minutes. If it kept doing so through an outage, it would end up several epochs ahead. The receiver accepts only one epoch forward, so it would drop everything once the network came back.
 
-Both triggers wait for an authenticated echo of the current sending epoch. The framing layer passes this echo to `Duplex::on_epoch_ack` only after accepting an ACK in this session. A reverse cell by itself cannot release a held timer. At the count boundary a missing echo requires immediate re-handshake.
+So both triggers wait until the peer has confirmed a cell of the current epoch. Hearing from the peer is not enough: that shows the way back works, not the way there.
+
+The two sides exchange one number for this. `Duplex::epoch_echo` gives the highest epoch in which this side has accepted a cell, and the framing layer sends it back to the peer, which passes it to `Duplex::on_epoch_ack`. Before the first cell there is nothing to confirm, so `epoch_echo` is `None`. Sending `ReceiverState::current_epoch` instead would confirm epoch 0 to a peer nobody has heard yet.
+
+If the sequence numbers run out before a confirmation arrives, the sender stops and asks for a re-handshake. A late confirmation does not change that.
 
 ### Reused nonces
 
@@ -117,7 +121,10 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 | Old cells sent to keep the old key alive | Old key is never erased | The deadline is set once, at the commit | `src/receiver.rs:Receiver::tick` | `vector_3_expired_grace_cap` |
 | Forged cell with a future sequence number | A genuine cell's nonce is used up | Nonces are marked only after authentication | `src/replay.rs:ReplayWindow::mark` | `a_failed_check_does_not_use_up_the_nonce` |
 | Bits changed in transit | Altered header or data accepted | The tag covers the header and the ciphertext | `src/cipher.rs:ChaChaPoly` | `bit_flips_against_the_real_cipher` |
-| Outage longer than 2 minutes | Timer moves the sender out of reach | Both triggers require an ACK for this epoch | `src/sender.rs:Sender::tick` | `vector_7_multi_interval_outage_recovery` |
+| Outage longer than 2 minutes | Timer moves the sender out of reach | The timer waits for a confirmation of this epoch | `src/sender.rs:Sender::tick` | `vector_7_multi_interval_outage_recovery`, `vector_9_hearing_the_peer_first_after_an_outage_keeps_the_timer_held` |
+| Only one direction loses cells | Hearing the peer moves the sender out of reach | Only a confirmation of this epoch counts | `src/sender.rs:Sender::on_epoch_ack` | `vector_10_one_way_loss_holds_after_one_rekey` |
+| Every cell of an epoch is lost | Count limit moves the sender out of reach | An unconfirmed epoch ends in a re-handshake | `src/sender.rs:Sender::seal` | `vector_8_and_12_a_lost_epoch_ends_in_a_rehandshake` |
+| Nothing received yet | Epoch 0 is confirmed too early | No echo before the first accepted cell | `src/receiver.rs:Receiver::epoch_echo` | `there_is_no_epoch_to_echo_before_the_first_accepted_cell` |
 | Message sealed under nonce 2^64 - 1 | The next key could appear on the wire | The cipher refuses that nonce for messages | `src/cipher.rs:ChaChaPoly::message_nonce` | `the_cipher_refuses_messages_under_the_reserved_nonce` |
 | Error during the last seal of an epoch | Nonce reused | Fallible steps come first | `src/sender.rs:Sender::seal` | `a_failed_rekey_seals_nothing` |
 | Both directions given one key | Every nonce used twice | Refused at construction | `src/duplex.rs:Duplex::new` | `duplex_refuses_one_key_for_both_directions` |
@@ -128,7 +135,7 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 
 ## Integration dependency
 
-The ACK format is pending ADR 0002. A caller without ACK support holds the timer and must start a fresh handshake before sequence `0xFFFF`. This draft leaves the framing and handshake layers unwired.
+How a cell carries the epoch echo is pending ADR 0002. A caller that never passes one on holds the timer, and needs a fresh handshake when the sequence numbers run out. This draft leaves the framing and handshake layers unwired.
 
 ## Where the spec is silent
 
@@ -140,8 +147,8 @@ These are choices, not settled rules. Where the [conformance vectors](../../vect
 | When does the grace cap run? | From the receiver's commit. At exactly 10 seconds the key no longer opens anything |
 | How many old epochs are kept? | One. A second commit inside 10 seconds drops the older key early |
 | Is a late cell recorded in the old window? | Yes. Otherwise it could be replayed until the cap |
-| When is the rekey timer due? | At exactly 2 minutes. A held jump runs on a matching ACK |
-| Does a count rekey clear the ACK? | Yes, entering any epoch does |
+| When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as the epoch is confirmed |
+| Does a count rekey clear the confirmation? | Yes, entering any epoch does |
 | Does finishing the handshake acknowledge epoch zero? | No |
 | How does the 8-byte nonce fill the AEAD's 12 bytes? | As in Noise: four zero bytes, then the 8 bytes as they are on the wire |
 | What does `Rekey()` compute? | Noise's default: encrypt 32 zero bytes under nonce 2^64 - 1 and keep the first 32 bytes. THREAT_MODEL.md calls it "a one-way hash", which could be read as BLAKE2s and would give different keys |

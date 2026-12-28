@@ -5,7 +5,7 @@ Language-neutral test vectors for [WIRE_FORMAT.md](../WIRE_FORMAT.md). They are 
 | File | Covers | Schema |
 | --- | --- | --- |
 | [`cells.json`](cells.json) | The fixed-size cell codec: layout, byte order, type values, reserved bytes, length, version and type rejection | [`schema/cells.schema.json`](schema/cells.schema.json) |
-| [`rekey.json`](rekey.json) | Rekey and key epochs as a state machine, including the 7 required test vectors | [`schema/rekey.schema.json`](schema/rekey.schema.json) |
+| [`rekey.json`](rekey.json) | Rekey and key epochs as a state machine, including the 12 required test vectors | [`schema/rekey.schema.json`](schema/rekey.schema.json) |
 
 ## Conventions shared by both files
 
@@ -71,15 +71,15 @@ Verdicts: `accept`, `drop_replay`, `drop_epoch_jump`, `drop_auth_fail`. A cell f
 
 ### Sender vectors
 
-`initial_state` and `state` contain `current_epoch`, `next_seq`, `epoch_started_at_ms` and `epoch_acked`. The last flag records a matching authenticated echo for this direction.
+`initial_state` and `state` contain `current_epoch`, `next_seq`, `epoch_started_at_ms` and `epoch_acked`. The last flag records that the peer confirmed the current epoch of this direction. An initial `next_seq` above 0 means that many cells of the epoch were already sent, so an `epoch_ack` for it counts at once.
 
 | Event | Meaning |
 | --- | --- |
 | `send` | Send one cell. Expect `emitted_nonce` |
 | `tick` | Time passes. The rekey timer may fire |
-| `epoch_ack` | A validated ACK echoes `epoch` for this sending direction |
+| `epoch_ack` | An authenticated cell from the peer confirms `epoch` for this sending direction |
 
-Each event expects `rekeyed`, `timer_held` and the post-event `state`. A successful send also expects `emitted_nonce`. At the count boundary without an ACK the sender emits nothing and `next_seq` becomes null. End the trace and re-handshake.
+Each event expects `rekeyed`, `timer_held` and the post-event `state`. A successful send also expects `emitted_nonce`. At the count boundary of an unacknowledged epoch the sender emits nothing and `next_seq` becomes `null`. From then on every event expects `rehandshake_required: true` and changes nothing, including a late `epoch_ack`. The field is absent everywhere else. How an implementation reports this is up to it; `mesh-epoch` returns an error.
 
 ## Using the vectors in another implementation
 
@@ -105,7 +105,7 @@ Both checks also assert the following:
 - ids are unique.
 - Every flag has a note.
 - Every `spec_ref` is well-formed.
-- All 7 required rekey cases are present.
+- All 12 required rekey cases are present.
 - The file's declared parameters are the choices the reference implements.
 
 Once WIRE_FORMAT.md carries `[WIRE-NNN]` tags, the checks also require every referenced ID to exist there.
@@ -128,7 +128,7 @@ The spec does not fix the following choices. The vector files declare each one i
 7. **Repeated failed checks.** The cached key stays available: every cell that claims `current_epoch + 1` gets its own check, whatever earlier checks returned. See `rx-next-key-cache`.
 8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then comes the replay window (current or prev epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
 9. **Timer boundary.** The rekey timer is due when `t_ms - epoch_started_at_ms >= 120000` (`due_at_interval`).
-10. **ACK scope.** A matching `epoch_ack` can release a held timer immediately. Each epoch starts unacknowledged. Echoes for an unsent epoch are ignored.
+10. **Held timer release.** A held timer jump runs on the matching `epoch_ack` itself, not on the next `tick` or `send` (`on_epoch_ack`).
 11. **Nonce exhaustion.** Nothing says what happens after epoch `2^48 - 1`, sequence `0xFFFF`. There is no vector for it.
 
 ## Spec issues found while writing the vectors

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The seven "Required test vectors" of WIRE_FORMAT.md, then the edge cases
+//! The twelve "Required test vectors" of WIRE_FORMAT.md, then the edge cases
 //! around them. The real cipher runs everywhere except in the tests that walk
 //! through a whole epoch, which would take too long in a debug build.
 
@@ -292,6 +292,120 @@ fn vector_7_multi_interval_outage_recovery() {
     );
 }
 
+/// F1 in model/FINDINGS.md: every cell of an epoch is lost, and the count limit
+/// comes before any confirmation.
+#[test]
+fn vector_8_and_12_a_lost_epoch_ends_in_a_rehandshake() {
+    let cipher = Probe::toy();
+    let mut sender = Sender::new(cipher.clone(), key(), SESSION, Params::V1, at(0));
+    let mut receiver = Receiver::new(cipher.clone(), key(), SESSION, Params::V1, at(0));
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+    let confirmed = receiver.epoch_echo().unwrap();
+    sender.on_epoch_ack(confirmed, at(0)).unwrap();
+
+    // The rest of epoch 0 and all of epoch 1 are lost. The peer still confirms
+    // epoch 0 now and then.
+    let plaintext = pattern();
+    let mut last = None;
+    let refused = loop {
+        match sender.seal(&plaintext, at(1)) {
+            Ok(cell) => last = Some(cell),
+            Err(error) => break error,
+        }
+        assert!(sender.state().current_epoch <= 1, "left epoch 1 too early");
+        if sender.state().next_sequence == Some(0x8000) {
+            sender.on_epoch_ack(confirmed, at(1)).unwrap();
+        }
+    };
+    assert_eq!(refused, SendError::RehandshakeRequired);
+    assert_eq!(sender.state().current_epoch, 1);
+    let last = last.unwrap();
+    assert_eq!(last.nonce(), nonce(1, 0xfffe).as_u64());
+
+    // Nothing more is sealed, even if the confirmation is only late.
+    let sealed = cipher.calls.seal.get();
+    assert_eq!(open(&mut receiver, &last, 2), Ok(KeySlot::Next));
+    assert_eq!(
+        sender.on_epoch_ack(receiver.epoch_echo().unwrap(), at(2)),
+        Err(SendError::RehandshakeRequired)
+    );
+    assert_eq!(
+        sender.seal(&plaintext, at(2)).unwrap_err(),
+        SendError::RehandshakeRequired
+    );
+    assert_eq!(cipher.calls.seal.get(), sealed);
+}
+
+/// F2: after an outage the peer is heard before it has heard us. Its cell can
+/// only confirm the epoch before, so the timer stays held.
+#[test]
+fn vector_9_hearing_the_peer_first_after_an_outage_keeps_the_timer_held() {
+    let mut sender = sender_from(nonce(4, 0));
+    let mut receiver = receiver_at(4);
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+    sender
+        .on_epoch_ack(receiver.epoch_echo().unwrap(), at(0))
+        .unwrap();
+
+    // The outage: one timer rekey, then the hold. Every cell of epoch 5 is lost.
+    assert_eq!(sender.tick(at(INTERVAL)), Ok(TimerOutcome::Rekeyed));
+    sender.seal(&pattern(), at(INTERVAL)).unwrap();
+    assert_eq!(sender.tick(at(INTERVAL * 2)), Ok(TimerOutcome::Held));
+
+    let resumed = INTERVAL * 2 + 1;
+    let echo = receiver.epoch_echo().unwrap();
+    assert_eq!(echo, 4);
+    assert_eq!(
+        sender.on_epoch_ack(echo, at(resumed)),
+        Ok(TimerOutcome::Held)
+    );
+    let first = sender.seal(&pattern(), at(resumed)).unwrap();
+    assert_eq!(open(&mut receiver, &first, resumed), Ok(KeySlot::Next));
+
+    // Now the peer can confirm epoch 5, and the held jump is safe.
+    let echo = receiver.epoch_echo().unwrap();
+    assert_eq!(
+        sender.on_epoch_ack(echo, at(resumed)),
+        Ok(TimerOutcome::Rekeyed)
+    );
+    let next = sender.seal(&pattern(), at(resumed)).unwrap();
+    assert_eq!(open(&mut receiver, &next, resumed), Ok(KeySlot::Next));
+}
+
+/// F3: cells keep arriving from the peer but none of ours reach it. An attacker
+/// who can drop one direction causes the same thing.
+#[test]
+fn vector_10_one_way_loss_holds_after_one_rekey() {
+    let mut sender = sender_from(nonce(4, 0));
+    let mut receiver = receiver_at(4);
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+
+    let end = INTERVAL * 5;
+    for now in (1000..end).step_by(10_000) {
+        sender
+            .on_epoch_ack(receiver.epoch_echo().unwrap(), at(now))
+            .unwrap();
+        // Lost.
+        sender.seal(&pattern(), at(now)).unwrap();
+        assert!(sender.state().current_epoch <= 5);
+    }
+    assert_eq!(sender.state().current_epoch, 5);
+    assert!(sender.state().timer_held);
+    let first = sender.seal(&pattern(), at(end)).unwrap();
+    assert_eq!(open(&mut receiver, &first, end), Ok(KeySlot::Next));
+}
+
+#[test]
+fn vector_11_genuine_transition_survives_repeated_failed_checks() {
+    let mut rx = receiver_at(3);
+    let n = nonce(4, 0);
+    for now in 0..32 {
+        assert_eq!(open(&mut rx, &forged(n), now), Err(Reject::AuthFailed));
+    }
+    assert_eq!(open(&mut rx, &cell(n), 32), Ok(KeySlot::Next));
+    assert_eq!(open(&mut rx, &cell(n), 33), Err(Reject::Replay));
+}
+
 // Edge cases.
 
 /// Written out, because the other tests count in terms of these constants and
@@ -422,15 +536,62 @@ fn a_second_commit_inside_the_grace_cap_drops_the_older_key() {
     );
 }
 
+/// A sender that waits for confirmations never gets two epochs ahead. If one
+/// does, a late cell from the skipped epoch still brings the receiver along.
 #[test]
-fn genuine_transition_survives_repeated_failed_checks() {
-    let mut rx = receiver_at(3);
-    let n = nonce(4, 0);
-    for now in 0..32 {
-        assert_eq!(open(&mut rx, &forged(n), now), Err(Reject::AuthFailed));
+fn a_late_cell_from_the_skipped_epoch_recovers_the_direction() {
+    let mut receiver = receiver_at(4);
+    let ahead = cell(nonce(6, 0));
+    assert_eq!(open(&mut receiver, &ahead, 0), Err(Reject::EpochJump));
+    assert_eq!(
+        open(&mut receiver, &cell(nonce(5, 3)), 1),
+        Ok(KeySlot::Next)
+    );
+    assert_eq!(open(&mut receiver, &ahead, 2), Ok(KeySlot::Next));
+}
+
+/// Nothing is lost and nobody attacks: one side sends a request, then downloads
+/// for ten minutes without sending. Its timer may fire once, not twice.
+#[test]
+fn only_receiving_never_outruns_the_peer() {
+    let other = || TransportKey::from_bytes([9; 32]);
+    let mut client = Duplex::new(key(), other(), SESSION, at(0)).unwrap();
+    let mut server = Duplex::new(other(), key(), SESSION, at(0)).unwrap();
+    let request = client.seal(&pattern(), at(0)).unwrap();
+    server.open(&request, at(0)).unwrap();
+
+    let end = INTERVAL * 5;
+    for now in (0..=end).step_by(10_000) {
+        let mut plaintext = pattern();
+        plaintext[..8].copy_from_slice(&server.epoch_echo().unwrap().to_le_bytes());
+        let cell = server.seal(&plaintext, at(now)).unwrap();
+        let opened = client.open(&cell, at(now)).unwrap();
+        let echo = u64::from_le_bytes(opened.plaintext()[..8].try_into().unwrap());
+        client.on_epoch_ack(echo, at(now)).unwrap();
     }
-    assert_eq!(open(&mut rx, &cell(n), 32), Ok(KeySlot::Next));
-    assert_eq!(open(&mut rx, &cell(n), 33), Err(Reject::Replay));
+    assert_eq!(client.sender_state().current_epoch, 1);
+    assert!(client.sender_state().timer_held);
+    let reply = client.seal(&pattern(), at(end)).unwrap();
+    assert_eq!(server.open(&reply, at(end)).unwrap().slot(), KeySlot::Next);
+}
+
+/// `current_epoch` is 0 before anything has arrived, so it must not be echoed.
+#[test]
+fn there_is_no_epoch_to_echo_before_the_first_accepted_cell() {
+    let mut receiver = receiver_at(0);
+    assert_eq!(receiver.state().current_epoch, 0);
+    assert_eq!(receiver.epoch_echo(), None);
+    for n in [nonce(0, 0), nonce(1, 0)] {
+        open(&mut receiver, &forged(n), 0).unwrap_err();
+        assert_eq!(receiver.epoch_echo(), None);
+    }
+    open(&mut receiver, &cell(nonce(0, 0)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(0));
+    open(&mut receiver, &cell(nonce(1, 7)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(1));
+    // A late cell from the previous epoch does not lower it.
+    open(&mut receiver, &cell(nonce(0, 1)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(1));
 }
 
 #[test]

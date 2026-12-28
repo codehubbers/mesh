@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mesh-conformance", "crates/mesh-wire"]
+members = ["crates/mesh-conformance", "crates/mesh-epoch", "crates/mesh-wire"]
 
 [workspace.package]
 edition = "2024"

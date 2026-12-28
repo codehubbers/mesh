@@ -2,7 +2,7 @@
 
 An open, encrypted network protocol, built in the open by [codehubbers](https://github.com/codehubbers).
 
-> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The only code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format: no cryptography, sessions or networking yet.
+> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format, and [`mesh-epoch`](crates/mesh-epoch), which seals and opens transport cells and handles replay and rekeying. There are no handshakes or networking yet.
 
 ## The idea
 

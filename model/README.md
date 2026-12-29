@@ -3,11 +3,12 @@
 This directory holds executable models for two parts of the mesh spec:
 
 - the per-direction key-epoch and rekey state machine in [WIRE_FORMAT.md](../WIRE_FORMAT.md), "Rekey and key epochs";
-- the suite 2 cookie gate, anti-amplification budget and bounded reassembly in [SUITE_2.md](../SUITE_2.md), section 4.
+- the suite 2 cookie gate, anti-amplification budget and bounded reassembly in [SUITE_2.md](../SUITE_2.md), section 4;
+- version and suite downgrade during the handshake: the ground rules in [WIRE_FORMAT.md](../WIRE_FORMAT.md) and [SUITE_2.md](../SUITE_2.md) section 1, plus the rule proposed in [discussion #13](https://github.com/codehubbers/mesh/discussions/13).
 
 The models follow the requirements of [issue #20](https://github.com/codehubbers/mesh/issues/20). For every property there is a guarded model (the spec as written) and at least one weakened model, and each weakened model yields a concrete counterexample trace. The trace files are ITF JSON and can be turned into conformance test vectors.
 
-Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with their current status. The models and every `WF:` and `S2:` line reference in this directory describe the spec at commit `a43b524`.
+Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with their current status. The epoch and cookie models, and their `WF:` and `S2:` line references, describe the spec at commit `a43b524`. `downgrade.qnt` and its line references describe the spec at commit `4bb6dd7`.
 
 | File | Contents |
 | --- | --- |
@@ -15,6 +16,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 | `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios |
 | `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 12 weakened and 3 strict twins) |
 | `cookie_vectors.qnt` | Deterministic runs: both readings, stale/rebound/forged cookies, limits, finding scenarios |
+| `downgrade.qnt` | Version downgrade model and its instances (2 guarded, 5 weakened, 1 safe twin, 1 finding run) |
 | `check.sh` | Reproduces every result below and exits non-zero on any unexpected outcome |
 | `traces/` | ITF traces: every counterexample and every deterministic scenario |
 | `FINDINGS.md` | Ambiguities and failures in the spec, each tied to a trace |
@@ -24,7 +26,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 ```sh
 model/check.sh                      # about 10 minutes; rewrites model/traces/
 SAMPLES=100000 STEPS=60 model/check.sh   # deeper
-ONLY=epoch model/check.sh           # or ONLY=cookie
+ONLY=epoch model/check.sh           # or ONLY=cookie, ONLY=downgrade
 ```
 
 Every command `check.sh` runs has this shape. All are pinned to a seed and a backend.
@@ -60,7 +62,7 @@ The Quint syntax and CLI flags used here were checked against the official docum
 | Quint | 0.35.0 (`npx @informalsystems/quint@0.35.0`) |
 | Rust evaluator | v0.8.0 (Quint downloads it into `~/.quint/` on first use) |
 | Node | v25.9.0 |
-| Source commit | `a43b524` (main, "Merge pull request #31") |
+| Source commit | `a43b524` (main, "Merge pull request #31") for the epoch and cookie models; `4bb6dd7` (main, "Merge pull request #47") for `downgrade.qnt` |
 
 Java is not installed, so `quint verify` (Apalache) was not used. All results come from `quint typecheck`, `quint run` (random simulation) and `quint test`.
 
@@ -104,11 +106,46 @@ One responder faces four sources:
 
 The model complements the Z3 model in [PR #24](https://github.com/codehubbers/mesh/pull/24) rather than repeating it. It adds several sources, time, cookie lifetime and endpoint binding, forged and replayed cookies, the fragment-count, concurrent-state and lifetime caps, and loss on the cookie return path. [FINDINGS.md](FINDINGS.md) says where the two models agree and where they differ.
 
+### `downgrade.qnt`
+
+One honest initiator and one honest responder run a three-flight handshake in the shape of Noise XX: init, resp, fin. Each side supports a set of versions, chosen at the start of a run from {1}, {2} and {1, 2}. Version 3 stands for any version neither side supports.
+
+**Attacker.** The attacker controls the network. It can:
+
+- drop any cell;
+- rewrite the version byte of any cell it delivers (the header is plaintext, WF:27);
+- inject a version hint ("use one of these versions") to the initiator.
+
+Loss and timeouts are the `giveUp` step: the initiator gives up after N tries (WF:56) and may start a new attempt.
+
+**What "weaker" means.** The spec orders only versions 1 and 2: version 1 is the internal test suite and version 2 the first public suite (S2:13-14). The conservative suite is not modelled (FINDINGS D3).
+
+**Rules and where they come from:**
+
+| Rule | Source | Guard |
+| --- | --- | --- |
+| The version each side runs is bound into its transcript | S2:17 | `BIND` |
+| A cell with an unsupported version is dropped before any state, with no reply | S2:16, TM:38 | `DROP_UNKNOWN` |
+| No new attempt at a lower version | S2:16, ADR 0003 L29 | `RETRY_LOWER = false` |
+| Version hints are ignored (the spec defines none) | TM:38; discussion #13 dropped hints | `ACT_ON_HINT = false` |
+| Both supported-version lists are bound, and each side checks that the version in use is the highest common one | discussion #13 only, not in a spec document | `LISTS`, `LIST_CHECK` |
+| Retry downward on timeout, not below the local `min_version` | discussion #13 only | `RETRY_LOWER`, `MIN_V` |
+| A node that supports several versions starts at its highest | not in the spec (FINDINGS D4) | always on |
+
+**Instances:**
+
+| Instance | Reading |
+| --- | --- |
+| `downgrade_spec` | The spec as written: binding, silent drop, no lower retry, hints ignored, no lists (wire version 1 has none, WF:21) |
+| `downgrade_lists` | Discussion #13 for versions after 1: bound lists, the highest-common check, and a downward retry bounded by `MIN_V`. Both versions carry lists, so 1 < 2 reads as any two later versions |
+| `downgrade_lists_v1` | The discussion #13 rule applied to wire versions 1 and 2 as they are: version 1 carries no list (FINDINGS D1) |
+
 ### Abstractions
 
 - **Crypto is a label check.**
   - In `epoch.qnt` a key is the pair (session generation, epoch). A cell authenticates iff it is genuine and its (gen, epoch) equals the key label, so `auth_ok` is computed, not chosen freely. A stale `next_key` from an old session really does fail.
   - In `cookie.qnt` a cookie is (endpoint, issue time, genuine). It is valid iff it is genuine, issued to this endpoint, and not expired.
+  - In `downgrade.qnt` a flight is accepted only if the version the sender put into its transcript equals the version the receiver runs. A rewritten version byte therefore makes the next authenticated flight fail. The attacker cannot change the transcript or the bound lists.
   - No cryptographic property is modelled beyond this.
 - **Nonces.** A nonce is the pair (epoch, seq); on the wire it is `(epoch << 16) | seq`. Ordering the pairs lexicographically gives the same order as the numbers.
 - **Byte counts.** Every cell costs 1200 bytes (WF:9), so the cookie budget is exact when counted in cells. Bytes are kept only for readability.
@@ -213,6 +250,29 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 - `strictHonestCompletesWithoutPaddingTest`: an honest handshake completes under strict with no padding cell.
 - `looseHsNeedsPaddingTest`: under loose, a handshake cell before the cookie needs a padding cell.
 
+### Downgrade model
+
+| Property | Spec | `downgrade_spec` | `downgrade_lists` | Weakened variant | Counterexample |
+| --- | --- | --- | --- | --- | --- |
+| `propNoDowngrade`: every session either side completes runs at the highest version both support; with no common version, no session | S2:16, S2:145 | holds | holds | `downgrade_w_fallback`: retry at a lower version after giving up | yes, steps ≤ 6 |
+| (same) | | | | `downgrade_w_actOnHint`: restart at a version named by an injected hint | yes, steps ≤ 4 |
+| (same) | | | | `downgrade_w_listsUnchecked` (lists): lists bound, highest-common check skipped | yes, steps ≤ 6 |
+| (same) | | | | `downgrade_ws_listsActOnHint` (lists): act on hints, with the check | **no**: the check catches the forged hint, as discussion #13 says |
+| (same) | | | | `downgrade_lists_v1`: discussion #13 rule on wire versions 1 and 2 | **yes, steps ≤ 6** (FINDINGS D1) |
+| `invAgree`: both ends of one attempt complete at the same version | S2:17 | holds | holds | `downgrade_w_unbound`: version not in the transcript | yes, steps ≤ 4 |
+| `invUnknownSilent`: an unsupported version creates no state and gets no reply | S2:16, TM:38 | holds | holds | `downgrade_w_unknownAnswered`: answer with the supported list | yes, steps ≤ 4 |
+
+`downgrade_w_unbound` is meaningful only under the label abstraction. Real version 1 and version 2 flights differ in structure and key schedule, and WF:11 would authenticate the header of every flight sent under a key, so either would also stop the rewrite. The run shows that, in this model, the binding is what stops it. Its trace completes a session although the two sides share no version: the initiator at 2, the responder at 1 (FINDINGS D2).
+
+**Non-vacuity.** The guarded runs reach these observations:
+
+- a version 2 session completed at both ends, and a version 1 session;
+- a session completed when both sides support {1, 2};
+- an unsupported version dropped, a resp or fin dropped after a rewrite, and a hint ignored;
+- a retry.
+
+`downgrade_lists` also reaches a lower retry and a highest-common abort. Under `downgrade_spec` Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected: that instance has no lower retry and no lists.
+
 ### Deeper runs
 
 The guarded models were also run with `--max-samples=100000 --max-steps=60`:
@@ -259,6 +319,7 @@ To read a trace:
 - **Reduced reverse direction (epoch).** The reverse direction is the single event `peerAuth`, and both ends re-handshake atomically. The re-handshake itself (Noise, suite 2) is not modelled.
 - **Simplified cookies.** Secret rotation and address changes (S2:104) are not modelled, and cookie validity is an abstract predicate.
 - **Simplified reassembly.** Reassembly is one state per source. Fragment contents, overlap and duplicate rules (S2:85) are not modelled; only the fragment count is. Memory-pressure eviction is not modelled.
+- **Downgrade model scope.** Only the Noise XX shape is modelled. IK, whose first message has a key, and the suite 2 cookie round trip are left out. Lists are modelled as sets of versions with their encoding (sorted, no duplicates, bounded) assumed. The attacker cannot complete a handshake as either party. The conservative suite, PSK profiles (S2:113) and TCP (close on unknown version) are not modelled.
 - **Unspecified behaviour.** Where the spec is silent, the model picks one reading and says so in the source and in [FINDINGS.md](FINDINGS.md). A different reading can change a result.
 
 ## Author

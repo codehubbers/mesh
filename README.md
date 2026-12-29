@@ -2,7 +2,7 @@
 
 An open, encrypted network protocol, built in the open by [codehubbers](https://github.com/codehubbers).
 
-> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format, [`mesh-epoch`](crates/mesh-epoch), which seals and opens transport cells and handles replay and rekeying, and [`mesh-handshake`](crates/mesh-handshake), an in-memory Noise XX handshake. The handshake does not pass its keys to `mesh-epoch` yet, and there is no networking.
+> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format, [`mesh-epoch`](crates/mesh-epoch), which seals and opens transport cells and handles replay and rekeying, [`mesh-handshake`](crates/mesh-handshake), an in-memory Noise XX handshake, and [`mesh-crypto`](crates/mesh-crypto), thin wrappers over audited crates for ChaCha20-Poly1305, BLAKE2s and X25519. The handshake does not pass its keys to `mesh-epoch` yet, and there is no networking.
 
 ## The idea
 

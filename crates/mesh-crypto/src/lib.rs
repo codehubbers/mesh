@@ -12,10 +12,13 @@
 //! - [`aead`] seals and opens with ChaCha20-Poly1305 in place, lays out the
 //!   Noise nonce, and computes Noise's default `REKEY()`.
 //! - [`hash`] computes BLAKE2s-256.
+//! - [`x25519`] builds key pairs from caller randomness, and runs
+//!   Diffie-Hellman that rejects an all-zero result.
 //!
-//! Two of those choices are not in WIRE_FORMAT.md yet. Until the spec settles
-//! them, [`aead::noise_nonce`] and [`aead::rekey`] follow the Noise
-//! specification (revision 34).
+//! Three of those choices are not in WIRE_FORMAT.md yet. Until the spec
+//! settles them, [`aead::noise_nonce`] and [`aead::rekey`] follow the Noise
+//! specification (revision 34), and the all-zero check in
+//! [`x25519::SecretKey::diffie_hellman`] follows RFC 7748 section 6.1.
 //!
 //! Secret keys cannot be cloned, print as redacted, and are overwritten with
 //! zeros when dropped. There is no randomness, no clock and no heap use here.
@@ -46,3 +49,4 @@
 
 pub mod aead;
 pub mod hash;
+pub mod x25519;

@@ -288,8 +288,12 @@ That is 300 000 sampled traces of up to 60 steps per instance, with no violation
 | `epoch_fix_echo` | `propNoStrand` + all `inv*` | no violation | no violation (`0x86794a0634d13290`) | no violation (`0x389d1fc4accca5`) |
 | `cookie_strict` | the cookie `inv*` except `invNoPerSourceStateBeforeCookie` (C3), plus `invNoHsStateBeforeCookie` and `propNoCookieStall` | no violation (\*) | no violation (\*) (`0xfa9e2debca7be976`) | no violation (\*) (`0xdc4259d1bfe37ad8`) |
 | `cookie_loose` | `invNoAllocBeforeCookie`, `invBudget`, `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime`, `invVerifiedOnlyByReachability`, `invStrictOneCookie` | no violation | no violation (`0x7b377443eba3ce84`) | no violation (`0xb8e8933d88ea5364`) |
+| `downgrade_spec` | `propNoDowngrade`, `invAgree`, `invUnknownSilent` | no violation (†) | no violation (†) (`0x964f8e84cde4e836`) | no violation (†) (`0x3785dd4d353c4e83`) |
+| `downgrade_lists` | `propNoDowngrade`, `invAgree`, `invUnknownSilent` | no violation | no violation (`0x3e8238135cdc1f92`) | no violation (`0xda43aad64bb2d237`) |
 
 (\*) Under strict, Quint warns that `obsLooseHsBeforeCookie` was never reached. That is expected: the observation is only reachable under the loose reading.
+
+(†) Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected: `downgrade_spec` has no lower retry and no lists.
 
 ## Traces
 

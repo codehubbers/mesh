@@ -7,11 +7,40 @@
 //! Every primitive comes from a maintained RustCrypto or dalek crate. This
 //! crate implements no primitive and no protocol combiner. It fixes the few
 //! choices that sit between a primitive and the protocol, names them, and
-//! tests them against published vectors.
+//! tests them against published vectors:
+//!
+//! - [`aead`] seals and opens with ChaCha20-Poly1305 in place, lays out the
+//!   Noise nonce, and computes Noise's default `REKEY()`.
+//!
+//! Two of those choices are not in WIRE_FORMAT.md yet. Until the spec settles
+//! them, [`aead::noise_nonce`] and [`aead::rekey`] follow the Noise
+//! specification (revision 34).
+//!
+//! Secret keys cannot be cloned, print as redacted, and are overwritten with
+//! zeros when dropped. There is no randomness, no clock and no heap use here.
 //!
 //! This code has not been audited, and it makes no claim that the protocol is
 //! complete or secure.
+//!
+//! ```
+//! use mesh_crypto::aead::{self, CipherKey};
+//!
+//! let key = CipherKey::from_bytes([7; 32]); // from the handshake
+//! let header = [1u8; 28];
+//! let mut buffer = *b"hello";
+//!
+//! let tag = aead::seal_in_place(&key, 42, &header, &mut buffer)?;
+//! aead::open_in_place(&key, 42, &header, &mut buffer, &tag)?;
+//! assert_eq!(&buffer, b"hello");
+//!
+//! // Any other nonce fails.
+//! aead::seal_in_place(&key, 42, &header, &mut buffer)?;
+//! assert!(aead::open_in_place(&key, 43, &header, &mut buffer, &tag).is_err());
+//! # Ok::<(), aead::Error>(())
+//! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod aead;

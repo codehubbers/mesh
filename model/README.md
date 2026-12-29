@@ -16,7 +16,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 | `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios |
 | `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 12 weakened and 3 strict twins) |
 | `cookie_vectors.qnt` | Deterministic runs: both readings, stale/rebound/forged cookies, limits, finding scenarios |
-| `downgrade.qnt` | Version downgrade model and its instances (2 guarded, 5 weakened, 1 safe twin, 1 finding run) |
+| `downgrade.qnt` | Version downgrade model and its instances (2 guarded, 5 weakened, 1 safe twin, 1 finding run, 1 proposed fix) |
 | `check.sh` | Reproduces every result below and exits non-zero on any unexpected outcome |
 | `traces/` | ITF traces: every counterexample and every deterministic scenario |
 | `FINDINGS.md` | Ambiguities and failures in the spec, each tied to a trace |
@@ -24,7 +24,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 ## Reproduce
 
 ```sh
-model/check.sh                      # about 10 minutes; rewrites model/traces/
+model/check.sh                      # about 12 minutes; rewrites model/traces/
 SAMPLES=100000 STEPS=60 model/check.sh   # deeper
 ONLY=epoch model/check.sh           # or ONLY=cookie, ONLY=downgrade
 ```
@@ -120,7 +120,8 @@ Loss and timeouts are the `giveUp` step: the initiator gives up after N tries (W
 
 **What "weaker" means.** The spec orders only versions 1 and 2: version 1 is the internal test suite and version 2 the first public suite (S2:13-14). The conservative suite is not modelled (FINDINGS D3).
 
-**Rules and where they come from:**
+**Rules and where they come from.** TM is [THREAT_MODEL.md](../THREAT_MODEL.md).
+
 
 | Rule | Source | Guard |
 | --- | --- | --- |
@@ -139,6 +140,7 @@ Loss and timeouts are the `giveUp` step: the initiator gives up after N tries (W
 | `downgrade_spec` | The spec as written: binding, silent drop, no lower retry, hints ignored, no lists (wire version 1 has none, WF:21) |
 | `downgrade_lists` | Discussion #13 for versions after 1: bound lists, the highest-common check, and a downward retry bounded by `MIN_V`. Both versions carry lists, so 1 < 2 reads as any two later versions |
 | `downgrade_lists_v1` | The discussion #13 rule applied to wire versions 1 and 2 as they are: version 1 carries no list (FINDINGS D1) |
+| `downgrade_lists_v1_fix` | The same, with `min_version` = 2: the fix proposed in D1 |
 
 ### Abstractions
 
@@ -259,8 +261,11 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 | (same) | | | | `downgrade_w_listsUnchecked` (lists): lists bound, highest-common check skipped | yes, steps ≤ 6 |
 | (same) | | | | `downgrade_ws_listsActOnHint` (lists): act on hints, with the check | **no**: the check catches the forged hint, as discussion #13 says |
 | (same) | | | | `downgrade_lists_v1`: discussion #13 rule on wire versions 1 and 2 | **yes, steps ≤ 6** (FINDINGS D1) |
+| (same) | | | | `downgrade_lists_v1_fix`: the same with `min_version` = 2 | **no**: the proposed fix holds |
 | `invAgree`: both ends of one attempt complete at the same version | S2:17 | holds | holds | `downgrade_w_unbound`: version not in the transcript | yes, steps ≤ 4 |
 | `invUnknownSilent`: an unsupported version creates no state and gets no reply | S2:16, TM:38 | holds | holds | `downgrade_w_unknownAnswered`: answer with the supported list | yes, steps ≤ 4 |
+
+`invUnknownSilent` has two parts: no reply and no state. `downgrade_w_unknownAnswered` breaks only the reply part. The no-state part holds by construction, because the responder creates state only for a version it supports, so no variant breaks it.
 
 `downgrade_w_unbound` is meaningful only under the label abstraction. Real version 1 and version 2 flights differ in structure and key schedule, and WF:11 would authenticate the header of every flight sent under a key, so either would also stop the rewrite. The run shows that, in this model, the binding is what stops it. Its trace completes a session although the two sides share no version: the initiator at 2, the responder at 1 (FINDINGS D2).
 
@@ -271,7 +276,7 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 - an unsupported version dropped, a resp or fin dropped after a rewrite, and a hint ignored;
 - a retry.
 
-`downgrade_lists` also reaches a lower retry and a highest-common abort. Under `downgrade_spec` Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected: that instance has no lower retry and no lists.
+`downgrade_lists` also reaches a lower retry and a highest-common abort. Under `downgrade_spec` and `downgrade_lists_v1_fix` Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected. `downgrade_spec` has no lower retry and no lists. Under the fix, `min_version` = 2 leaves no lower version to retry. A version 2 handshake then runs only when both sides support 2, so the check never fires.
 
 ### Deeper runs
 

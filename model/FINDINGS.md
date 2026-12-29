@@ -207,7 +207,7 @@ WF:43 says unconditionally that "a responder never sends more bytes than it rece
 
 ## Version downgrade (WIRE_FORMAT.md ground rules, SUITE_2.md section 1)
 
-Line numbers in this section refer to commit `4bb6dd7`. None of D1 to D4 has been raised on the spec yet.
+Line numbers in this section refer to commit `4bb6dd7`. TM is THREAT_MODEL.md. None of D1 to D4 has been raised on the spec yet.
 
 The spec as written holds up in the model. `downgrade_spec` binds the version into the transcript (S2:17), drops unknown versions silently (S2:16, TM:38) and never retries at a lower version (S2:16). Under it, `propNoDowngrade`, `invAgree` and `invUnknownSilent` all hold. The findings are about what the spec leaves to an unmerged proposal, and about which sentence actually binds the version byte.
 
@@ -227,6 +227,7 @@ Take two nodes that both support {1, 2}, with `min_version` = 1. The attacker dr
   - `downgrade_ws_listsActOnHint` shows that, with the check, even an initiator that acts on forged hints is safe.
 - **Conflict:** S2:16 forbids any fallback to version 1, so the discussion rule with `min_version` = 1 contradicts it. `downgrade_w_fallback`, the spec with S2:16 removed, behaves the same way.
 - **Suggestion:** the "Future version negotiation" section that discussion #13 asks for should say that `min_version` is at least 2 on any node that supports version 2. Equivalently, a node never retries down to a version that carries no list. Version 1 would then be used only by explicit configuration, for example on a test network.
+- **Fix checked:** `downgrade_lists_v1_fix`, the same settings with `min_version` = 2, satisfies `propNoDowngrade`, `invAgree` and `invUnknownSilent`.
 
 ### D2. Only S2:17 binds the version byte of an initiation, and WIRE_FORMAT.md does not state it for version 1 (medium)
 
@@ -249,7 +250,7 @@ S2:13-14 order version 1 (internal test suite) below version 2 (first public sui
 ### D4. Rules the model had to assume (low)
 
 - **Which version a node starts with.** When a node supports more than one version, the spec does not say which it starts with for a new peer. The model starts at the highest. Discussion #13 says the same, and also proposes learning the peer's versions from the signed `addr` record (#8).
-- **Version 1 nodes are unreachable under the literal reading.** Under S2:16 read literally, a node supporting {1, 2} that starts at 2 never reaches a node supporting only {1}. The model shows no session forms in that case. That is fail-closed and probably intended, but no document says it.
+- **Version 1 nodes are unreachable under the literal reading.** Under S2:16 read literally, a node supporting {1, 2} that starts at 2 never reaches a node supporting only {1}. In the model this follows from the rules: the initiator never attempts version 1, and a rewritten version byte fails the transcript check. No separate property checks it. That is fail-closed and probably intended, but no document says it.
 - **No receive rule for an unknown version in WIRE_FORMAT.md.** WIRE_FORMAT.md has no rule for receiving an unknown version byte. The rule comes from S2:16 ("fail closed") and TM:38 ("stay silent"). The discussion #13 decision adds two more rules that are not in WF: only byte 0 is frozen across versions, and over TCP an unknown version closes the connection.
 
 ## Agreement with PR #24 (Z3 model)

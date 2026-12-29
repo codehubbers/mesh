@@ -52,10 +52,12 @@ expect() {
 
 E=epoch.qnt
 ONLY=${ONLY:-all}
+# want <family>: run a section when ONLY is "all" or names that family
+want() { [ "$ONLY" = all ] || [ "$ONLY" = "$1" ]; }
 EPOCH_INV=(invCapPlusOne invAuthOnlyMutation invNoReplay invGraceCap
            invTimerDrift invNextKeyFresh invPrevScoped invAcceptOnlyAuth)
 
-if [ "$ONLY" != cookie ]; then
+if want epoch; then
 echo "== epoch.qnt: guarded (spec as written)"
 expect ok        $E epoch_guarded        -  "${EPOCH_INV[@]}"
 echo "== epoch.qnt: weakened variants (one guard removed each)"
@@ -78,7 +80,7 @@ expect violation $E epoch_fix_echo       finding_fix_echo_stall  propNoDeadStall
 expect ok        $E epoch_guarded        -  propNoDeadStall
 fi
 
-if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
+if [ -f cookie.qnt ] && want cookie; then
   C=cookie.qnt
   COOKIE_INV=(invNoAllocBeforeCookie invBudget invReassemblyBounded
               invConcurrentBounded invLifetime invVerifiedOnlyByReachability)
@@ -111,6 +113,23 @@ if [ -f cookie.qnt ] && [ "$ONLY" != epoch ]; then
   expect ok        $C cookie_strict -                              propNoCookieStall
 fi
 
+if [ -f downgrade.qnt ] && want downgrade; then
+  D=downgrade.qnt
+  DG_INV=(propNoDowngrade invAgree invUnknownSilent)
+  echo "== downgrade.qnt: guarded (spec as written; discussion #13 lists)"
+  expect ok        $D downgrade_spec  -  "${DG_INV[@]}"
+  expect ok        $D downgrade_lists -  "${DG_INV[@]}"
+  echo "== downgrade.qnt: weakened variants"
+  expect violation $D downgrade_w_unbound         downgrade_w_unbound         invAgree
+  expect violation $D downgrade_w_fallback        downgrade_w_fallback        propNoDowngrade
+  expect violation $D downgrade_w_actOnHint       downgrade_w_actOnHint       propNoDowngrade
+  expect violation $D downgrade_w_unknownAnswered downgrade_w_unknownAnswered invUnknownSilent
+  expect violation $D downgrade_w_listsUnchecked  downgrade_w_listsUnchecked  propNoDowngrade
+  expect ok        $D downgrade_ws_listsActOnHint -                           "${DG_INV[@]}"
+  echo "== downgrade.qnt: discussion #13 rule on wire versions 1 and 2 (finding)"
+  expect violation $D downgrade_lists_v1 finding_downgrade_lists_v1 propNoDowngrade
+fi
+
 log=$(mktemp)
 echo "== deterministic scenarios (quint test): vectors, witnesses, findings"
 for spec in epoch_vectors.qnt:epoch_vectors epoch_vectors.qnt:epoch_fix_vectors \
@@ -118,6 +137,7 @@ for spec in epoch_vectors.qnt:epoch_vectors epoch_vectors.qnt:epoch_fix_vectors 
             cookie_vectors.qnt:cookie_persource_vectors; do
   f=${spec%%:*}; m=${spec##*:}
   [ -f "$f" ] || continue
+  want "${f%%_*}" || continue
 
   if $QUINT test --main="$m" --backend="$BACKEND" \
        --out-itf 'traces/test_{test}.itf.json' "$f" >"$log" 2>&1; then

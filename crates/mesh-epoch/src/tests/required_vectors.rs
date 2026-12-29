@@ -21,7 +21,7 @@ use crate::{Duplex, KeySlot, Nonce, Reject, SendError, SharedKey, TimerOutcome, 
 const INTERVAL: u64 = Params::V1.rekey_interval_ms;
 const GRACE: u64 = Params::V1.grace_cap_ms;
 
-fn sender_from(first: Nonce) -> Sender<ChaChaPoly> {
+pub(super) fn sender_from(first: Nonce) -> Sender<ChaChaPoly> {
     let key = key_at(first.epoch());
     Sender::starting_at(ChaChaPoly, key, SESSION, first, Params::V1, at(0))
 }
@@ -38,12 +38,12 @@ fn receiver_at(epoch: u64) -> Receiver<Probe> {
 }
 
 /// A genuine cell for any nonce, independent of any running sender.
-fn cell(nonce: Nonce) -> Cell {
+pub(super) fn cell(nonce: Nonce) -> Cell {
     sender_from(nonce).seal(&pattern(), at(0)).unwrap()
 }
 
 /// A cell with the right session id and a chosen nonce, but no valid tag.
-fn forged(nonce: Nonce) -> Cell {
+pub(super) fn forged(nonce: Nonce) -> Cell {
     let mut cell = Cell::new(VERSION_V1, CellType::Transport).unwrap();
     cell.set_routing_context(&SESSION);
     cell.set_nonce(nonce.as_u64());

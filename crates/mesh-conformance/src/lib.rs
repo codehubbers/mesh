@@ -3,7 +3,8 @@
 //! Test-only crate that checks the language-neutral conformance vectors in
 //! `vectors/` against this repository's code.
 //!
-//! There is no library API here. The checks live in `tests/`:
+//! The shared rekey types let `mesh-epoch` run these same vectors with private
+//! test fixtures. The reference checks live in `tests/`.
 //!
 //! - `tests/cells.rs` runs `vectors/cells.json` against the real
 //!   [`mesh-wire`](https://github.com/codehubbers/mesh/tree/main/crates/mesh-wire)
@@ -13,3 +14,5 @@
 //!   self-consistent with the spec text.
 
 #![forbid(unsafe_code)]
+
+pub mod rekey;

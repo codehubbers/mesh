@@ -11,6 +11,7 @@
 //!
 //! - [`aead`] seals and opens with ChaCha20-Poly1305 in place, lays out the
 //!   Noise nonce, and computes Noise's default `REKEY()`.
+//! - [`hash`] computes BLAKE2s-256.
 //!
 //! Two of those choices are not in WIRE_FORMAT.md yet. Until the spec settles
 //! them, [`aead::noise_nonce`] and [`aead::rekey`] follow the Noise
@@ -44,3 +45,4 @@
 #![warn(missing_docs)]
 
 pub mod aead;
+pub mod hash;

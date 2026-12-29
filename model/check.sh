@@ -128,6 +128,8 @@ if [ -f downgrade.qnt ] && want downgrade; then
   expect ok        $D downgrade_ws_listsActOnHint -                           "${DG_INV[@]}"
   echo "== downgrade.qnt: discussion #13 rule on wire versions 1 and 2 (finding)"
   expect violation $D downgrade_lists_v1 finding_downgrade_lists_v1 propNoDowngrade
+  echo "== downgrade.qnt: proposed fix (min_version 2)"
+  expect ok        $D downgrade_lists_v1_fix -  "${DG_INV[@]}"
 fi
 
 log=$(mktemp)

@@ -313,6 +313,16 @@ module downgrade_lists_v1 {
                    LOW_HAS_LISTS = false).*
 }
 
+// Proposed fix for D1: the same rule with min_version = 2, so a node that
+// supports version 2 never retries down to version 1. Expected:
+// propNoDowngrade holds.
+module downgrade_lists_v1_fix {
+  import downgrade(MAX_ATT = 3, MIN_V = 2,
+                   BIND = true, DROP_UNKNOWN = true, RETRY_LOWER = true,
+                   ACT_ON_HINT = false, LISTS = true, LIST_CHECK = true,
+                   LOW_HAS_LISTS = false).*
+}
+
 // ---------------------------------------------------------------
 // Weakened variants: each drops one guard of its guarded instance.
 // ---------------------------------------------------------------

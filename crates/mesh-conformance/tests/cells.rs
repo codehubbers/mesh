@@ -138,6 +138,9 @@ fn load() -> VectorFile {
 
 /// Builds a cell through the public construction API, the way a sender would.
 fn build(fields: &BuildFields) -> Result<Cell, ParseError> {
+    if fields.version != VERSION_V1 {
+        return Err(ParseError::UnknownVersion(fields.version));
+    }
     let cell_type = CellType::try_from(fields.cell_type)?;
     let mut cell = Cell::new(fields.version, cell_type)?;
     let context: [u8; 16] = unhex(&fields.routing_context_hex)

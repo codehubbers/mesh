@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/codehubbers/mesh/vectors/schema/rekey.schema.json",
+  "$id": "https://github.com/codehubbers/mesh/blob/main/vectors/schema/rekey.schema.json",
   "title": "mesh rekey and key epoch state-machine conformance vectors",
   "type": "object",
   "additionalProperties": false,
@@ -101,6 +101,7 @@
       "pattern": "^WIRE-[0-9]{3}(, WIRE-[0-9]{3})*$"
     },
     "common": {
+      "type": "object",
       "required": ["id", "role", "required_case", "comment", "spec_ref", "flags", "initial_state", "events"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
@@ -234,9 +235,9 @@
           }
         }
       },
-      "if": { "properties": { "event": { "const": "send" } } },
-      "then": { "properties": { "expect": { "required": ["emitted_nonce"] } } },
-      "else": { "properties": { "expect": { "not": { "required": ["emitted_nonce"] } } } }
+      "if": { "type": "object", "properties": { "event": { "const": "send" } } },
+      "then": { "type": "object", "properties": { "expect": { "type": "object", "required": ["emitted_nonce"] } } },
+      "else": { "type": "object", "properties": { "expect": { "type": "object", "not": { "type": "object", "required": ["emitted_nonce"] } } } }
     },
     "sender_test": {
       "allOf": [{ "$ref": "#/$defs/common" }],

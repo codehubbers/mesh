@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/codehubbers/mesh/vectors/schema/cells.schema.json",
+  "$id": "https://github.com/codehubbers/mesh/blob/main/vectors/schema/cells.schema.json",
   "title": "mesh-wire cell codec conformance vectors",
   "type": "object",
   "additionalProperties": false,
@@ -105,12 +105,13 @@
     },
     "parse_test": {
       "description": "Decode input_hex. valid: must parse to 'parsed' and re-serialize to the same bytes. invalid: must be rejected with 'error'.",
+      "type": "object",
       "allOf": [
         { "$ref": "#/$defs/common" },
         {
-          "if": { "properties": { "result": { "const": "valid" } } },
-          "then": { "required": ["parsed"], "not": { "required": ["error"] } },
-          "else": { "required": ["error"], "not": { "required": ["parsed"] } }
+          "if": { "type": "object", "properties": { "result": { "const": "valid" } } },
+          "then": { "type": "object", "required": ["parsed"], "not": { "type": "object", "required": ["error"] } },
+          "else": { "type": "object", "required": ["error"], "not": { "type": "object", "required": ["parsed"] } }
         }
       ],
       "properties": {
@@ -141,12 +142,13 @@
     },
     "build_test": {
       "description": "Construct a cell from 'build'. Reserved bytes are not an input and must be emitted as zero. valid: output must equal output_hex. invalid: the builder must refuse with 'error'.",
+      "type": "object",
       "allOf": [
         { "$ref": "#/$defs/common" },
         {
-          "if": { "properties": { "result": { "const": "valid" } } },
-          "then": { "required": ["output_hex"], "not": { "required": ["error"] } },
-          "else": { "required": ["error"], "not": { "required": ["output_hex"] } }
+          "if": { "type": "object", "properties": { "result": { "const": "valid" } } },
+          "then": { "type": "object", "required": ["output_hex"], "not": { "type": "object", "required": ["error"] } },
+          "else": { "type": "object", "required": ["error"], "not": { "type": "object", "required": ["output_hex"] } }
         }
       ],
       "properties": {

@@ -255,3 +255,92 @@ module epoch_fix_vectors {
       .expect(deadStall and not(stranded) and not(countGuard)
               and not(timerGuard) and tx.seq == M)
 }
+
+// ADR 0005 as written (not in the spec): the sender leaves an epoch only
+// once the peer confirmed it, and an unacknowledged epoch end starts a
+// re-handshake at once. The confirmation is a reverse cell { gen, conf }.
+module epoch_adr5_vectors {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true, ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = true, HS_NO_ACK = true,
+                    REHS_ON_STALL = true, LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).* from "./epoch"
+
+  pure def cell(g: int, e: int, s: int): { gen: int, epoch: int, seq: int, genuine: bool } =
+    { gen: g, epoch: e, seq: s, genuine: true }
+
+  // Epoch 0 is confirmed: the sender seals seq M-1 and calls Rekey() in one step.
+  run ackedEpoch0 =
+    init
+      .then(send).then(deliver(cell(0, 0, 0), false))
+      .then(peerSend).then(peerRecv({ gen: 0, conf: 0 }))
+      .expect(ack and rekeyGuard)
+      .then(endRekey)
+      .expect(tx.epoch == 1 and tx.seq == 0 and not(ack)
+              and inflight.contains(cell(0, 0, 1)))
+
+  // F1 under ADR 0005: every epoch-1 cell is lost. Before sealing seq M-1
+  // the sender finds epoch 1 unacknowledged, seals nothing more and starts a
+  // re-handshake. The new session works at once. Contrast with
+  // fixF1BecomesStallTest, where the gate alone stalls the direction.
+  run adr5F1RehandshakeTest =
+    ackedEpoch0
+      .then(send).then(lose(cell(0, 1, 0)))
+      .expect(not(sendGuard) and not(rekeyGuard) and stallGuard)
+      .then(endStall)
+      .expect(rehsPending and not(sendGuard) and not(timerGuard)
+              and not(advKnown.contains(cell(0, 1, 1)))
+              and propNoStrand and propNoDeadStall)
+      .then(stallRehs)
+      .expect(tx.gen == 1 and rx.gen == 1 and tx.epoch == 0
+              and not(ack) and not(rehsPending))
+      .then(send).then(deliver(cell(1, 0, 0), false))
+      .expect(lastRx.kind == "acceptCurrent" and rx.gen == 1)
+
+  // A late acknowledgement does not cancel the re-handshake: the epoch-1
+  // cell was only delayed, and its confirmation arrives after endStall.
+  run adr5LateAckKeepsRehsTest =
+    ackedEpoch0
+      .then(send)
+      .then(endStall)
+      .then(deliver(cell(0, 1, 0), false))
+      .expect(rx.epoch == 1)
+      .then(peerSend).then(peerRecv({ gen: 0, conf: 1 }))
+      .expect(lastAction == "lateAck" and ack and rehsPending
+              and not(rekeyGuard) and not(timerGuard) and not(sendGuard))
+      .then(stallRehs)
+      .expect(tx.gen == 1 and not(rehsPending))
+}
+
+// Weakened variant A4 (epoch_adr5_w_ackAnySession): the re-handshake keeps
+// the reverse keys. A confirmation of epoch 1 sealed in the old session
+// acknowledges epoch 1 of the new one, and the direction is stranded.
+module epoch_adr5_w_vectors {
+  import epoch_adr5(RL = 1000,
+                    CLEAR_ACK_ON_ENTRY = true, ACK_SAME_EPOCH = true,
+                    ACK_SAME_SESSION = false, HS_NO_ACK = true,
+                    REHS_ON_STALL = true, LATE_ACK_KEEPS_REHS = true,
+                    CHECK_BEFORE_SEAL = true).* from "./epoch"
+
+  pure def cell(g: int, e: int, s: int): { gen: int, epoch: int, seq: int, genuine: bool } =
+    { gen: g, epoch: e, seq: s, genuine: true }
+
+  run adr5StaleSessionAckStrandTest =
+    init
+      .then(send).then(deliver(cell(0, 0, 0), false))
+      .then(peerSend).then(peerRecv({ gen: 0, conf: 0 }))
+      .then(endRekey)
+      .then(send).then(deliver(cell(0, 1, 0), false))
+      .then(peerSend)                                  // { gen: 0, conf: 1 } stays in flight
+      .then(hourlyRehs)
+      .then(send).then(deliver(cell(1, 0, 0), false))
+      .then(peerSend).then(peerRecv({ gen: 1, conf: 0 }))
+      .then(endRekey)
+      .then(send).then(lose(cell(1, 1, 0)))
+      .then(peerRecv({ gen: 0, conf: 1 }))             // old session, still counted
+      .expect(ack)
+      .then(endRekey)
+      .then(lose(cell(1, 1, 1)))
+      .expect(tx.epoch == 2 and rx.epoch == 0 and stranded
+              and not(propNoStrand) and not(propOneAhead))
+}

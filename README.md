@@ -2,7 +2,7 @@
 
 An open, encrypted network protocol, built in the open by [codehubbers](https://github.com/codehubbers).
 
-> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format, and [`mesh-epoch`](crates/mesh-epoch), which seals and opens transport cells and handles replay and rekeying. There are no handshakes or networking yet.
+> **Status: early design.** The protocol is still being decided in [GOALS](GOALS.md), [THREAT_MODEL](THREAT_MODEL.md), [WIRE_FORMAT](WIRE_FORMAT.md) and [SUITE_2](SUITE_2.md), so this is the best time to shape it. The code so far is [`mesh-wire`](crates/mesh-wire), a codec for the fixed-size cell format, [`mesh-epoch`](crates/mesh-epoch), which seals and opens transport cells and handles replay and rekeying, and [`mesh-handshake`](crates/mesh-handshake), an in-memory Noise XX handshake. The handshake does not pass its keys to `mesh-epoch` yet, and there is no networking.
 
 ## The idea
 
@@ -28,8 +28,8 @@ You don't need to be a cryptographer. Reading papers, comparing existing protoco
 
 ## License
 
-Code, including the Rust workspace, is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file carries attribution and travels with distributions.
+Code, including the Rust workspace and the conformance vector JSON files and schemas under `vectors/`, is licensed under the [Apache License 2.0](LICENSE). The [NOTICE](NOTICE) file carries attribution and travels with distributions.
 
-Protocol documents (`THREAT_MODEL.md`, `WIRE_FORMAT.md`, `SUITE_2.md`, `GOALS.md`, and the files under `docs/`) are licensed under [CC BY 4.0](LICENSE.docs), so anyone can build a compatible implementation with attribution.
+Protocol documents (`THREAT_MODEL.md`, `WIRE_FORMAT.md`, `SUITE_2.md`, `GOALS.md`, `vectors/README.md`, and the files under `docs/`) are licensed under [CC BY 4.0](LICENSE.docs), so anyone can build a compatible implementation with attribution.
 
 Contributions are made under the same terms and are certified with a DCO sign-off; see [CONTRIBUTING.md](CONTRIBUTING.md).

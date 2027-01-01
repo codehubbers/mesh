@@ -151,7 +151,7 @@ These are choices, not settled rules. Where the [conformance vectors](../../vect
 | Is a late cell recorded in the old window? | Yes. Otherwise it could be replayed until the cap |
 | When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as a peer cell authenticates |
 | Does a count rekey restart the timer and clear liveness? | Yes, entering any epoch does |
-| Does finishing the handshake count as hearing the peer? | No, unless the caller says so |
+| Does finishing the handshake count as hearing the peer? | No. In every epoch, epoch 0 included, only a cell that authenticates counts |
 | How does the 8-byte nonce fill the AEAD's 12 bytes? | As in Noise: four zero bytes, then the 8 bytes as they are on the wire |
 | What does `Rekey()` compute? | Noise's default: encrypt 32 zero bytes under nonce 2^64 - 1 and keep the first 32 bytes. THREAT_MODEL.md calls it "a one-way hash", which could be read as BLAKE2s and would give different keys |
 | What happens at the end of the nonce space? | Noise reserves 2^64 - 1, so the sender refuses to seal after 2^64 - 2. In the last epoch a due timer also ends the direction |

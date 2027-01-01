@@ -91,7 +91,7 @@ The 1200-byte cell size and cell header stay unchanged. Bytes 28 to 1199 provide
 A responder must not allocate a multi-cell reassembly buffer merely because an unverified source sent a fragment.
 
 1. The initiator starts with a single-cell handshake initiation.
-2. The responder replies to an initiation cell with at most one cell containing a short-lived cookie, and may drop initiations under a global rate limit. Until that source returns a valid cookie, the responder sends it nothing else and never retransmits a cookie cell; if the cookie is lost, the initiator retransmits its initiation.
+2. The responder replies to an initiation cell with at most one cell containing a short-lived cookie, and may drop initiations under a global rate limit. Until that source returns a valid cookie, the responder sends it nothing else and never retransmits a cookie cell; if the cookie is lost, the initiator retransmits its initiation. Before a valid cookie the responder keeps no per-source state: it computes the cookie reply statelessly, and the global rate limit is the only state an initiation cell can change.
 3. Only after the initiator returns a valid cookie may the responder allocate bounded reassembly state and continue the handshake.
 4. Until the source is verified, the responder's total bytes sent must never exceed the bytes received from that source. Steps 2 and 3 keep this budget by construction: before verification the responder sends at most one cookie cell per initiation cell received, and no handshake, acknowledgement or retransmitted cells. Every cell is 1200 bytes, so one cookie cell for each initiation cell keeps the bytes sent at or below the bytes received; dropping initiations under the rate limit in step 2 only lowers the bytes sent.
 
@@ -101,7 +101,7 @@ After verification the initiator still pads its flights. When the responder's ex
 
 Initiator padding and the cookie solve different problems: the cookie establishes return reachability before any reassembly allocation or handshake output, while padding keeps every responder flight no larger than the initiator flight that caused it. After verification a spoofed source can no longer use the responder as a reflector, but padding still makes an initiator spend as many bytes as the post-quantum flights it triggers. Neither replaces the other. [ADR 0004](docs/adr/0004-strict-cookie-gate.md) proposes this strict ordering to resolve [issue #28](https://github.com/codehubbers/mesh/issues/28).
 
-The cookie should be stateless at the responder. It can contain a timestamp and an authentication tag computed with a rotating local secret over the observed source endpoint, suite, initiation nonce or digest, and expiry. A cookie proves return reachability for that endpoint during a short window; it does not authenticate a mesh identity and must not become a long-lived tracking token.
+The cookie is stateless at the responder (step 2). It can contain a timestamp and an authentication tag computed with a rotating local secret over the observed source endpoint, suite, initiation nonce or digest, and expiry. A cookie proves return reachability for that endpoint during a short window; it does not authenticate a mesh identity and must not become a long-lived tracking token.
 
 The exact cookie lifetime, secret rotation, treatment of address changes, and reassembly limits need testing over UDP, relays, Tor, and constrained links.
 

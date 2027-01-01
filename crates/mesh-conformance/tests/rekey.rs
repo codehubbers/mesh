@@ -193,7 +193,7 @@ struct SenderOutcome {
 impl Sender {
     /// Enter the next epoch: "starts the next epoch at sequence 0
     /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the ACK
-    /// flag are both scoped to the epoch ("since entering current_epoch").
+    /// flag are both scoped to the epoch ("on every epoch entry").
     fn advance(&mut self, t_ms: u64) {
         self.state.current_epoch += 1;
         self.state.next_seq = Some(0);

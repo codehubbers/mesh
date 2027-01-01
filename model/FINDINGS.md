@@ -15,7 +15,7 @@ The findings below describe the spec at `a43b524`. A separate documentation chan
 
 | Finding | Status |
 | --- | --- |
-| F1, F2, F3 | Open question "Epoch drift beyond one epoch" in WIRE_FORMAT.md, with the acknowledgement-based hold and the immediate re-handshake at sequence `0xFFFF` as the candidate fix. ADR 0005 (proposed, PR #47) decides it; `epoch_fix_adr5` models it (see "ADR 0005" below) |
+| F1, F2, F3 | Fixed: in WIRE_FORMAT.md a sender leaves an epoch only once the peer has acknowledged it, and an unacknowledged epoch that reaches sequence `0xFFFF` ends in an immediate re-handshake (ADR 0005). `epoch_fix_adr5` models it (see "ADR 0005" below) |
 | F4 | Fixed: WIRE_FORMAT.md has no rate limit on `next_key` checks. Each cell that claims the next epoch gets one check against the cached key (ADR 0005) |
 | F5, F6, F7, F8 | Open questions in WIRE_FORMAT.md |
 | F9 | Fixed: THREAT_MODEL.md describes per-direction epochs |

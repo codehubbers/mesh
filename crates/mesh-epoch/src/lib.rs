@@ -26,9 +26,8 @@
 //! plaintext, acknowledgements and I/O belong to other layers.
 //!
 //! This code has not been audited, and it makes no claim that the protocol is
-//! complete or secure. The design document next to it lists the known gaps. One
-//! of them matters to every caller today: an endpoint that only receives for two
-//! rekey intervals can no longer be heard by its peer.
+//! complete or secure. The ACK rule is proposed. Framing and validating
+//! the ACK payload is the caller's responsibility.
 //!
 //! ```
 //! use mesh_epoch::{Duplex, Instant, PLAINTEXT_SIZE, TransportKey};

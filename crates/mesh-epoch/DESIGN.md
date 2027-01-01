@@ -36,7 +36,7 @@ The 1156 plaintext bytes are opaque here. The layer that owns the inner framing 
 
 ### Lost cells
 
-Both sides change keys every 2^16 cells. If each side counted cells, the receiver would count fewer than were sent, because UDP loses some. It would stay on the old key, and every later cell would fail.
+Each sender can use at most 2^16 cells per key. If each side counted cells, the receiver would count fewer than were sent, because UDP loses some. It would stay on the old key, and every later cell would fail.
 
 So the receiver does not count. It reads the epoch from the nonce, and the first cell to arrive from the new epoch says which key it needs.
 
@@ -64,15 +64,13 @@ This is the whole path through `Receiver::open`, after the checks on cell type, 
 flowchart TD
     A["cell arrives"] --> B{"which epoch does<br/>the nonce claim?"}
     B -->|"more than one ahead"| X1["drop: EpochJump"]
-    B -->|"next"| C{"too many recent<br/>failures?"}
-    C -->|"yes"| X2["drop: RateLimited"]
-    C -->|"no"| D["derive the next key if<br/>not cached, then verify"]
+    B -->|"next"| D["derive the next key if<br/>not cached, then verify"]
     B -->|"current"| E{"seen before, or<br/>behind the window?"}
     B -->|"previous, inside grace"| E
     B -->|"anything older"| X3["drop: Replay"]
     E -->|"yes"| X3
     E -->|"no"| F["verify with that epoch's key"]
-    D -->|"tag fails"| X4["drop: AuthFailed<br/>count one failure"]
+    D -->|"tag fails"| X4["drop: AuthFailed"]
     F -->|"tag fails"| X5["drop: AuthFailed"]
     D -->|"tag verifies"| G["commit: next becomes current,<br/>current becomes previous"]
     F -->|"tag verifies"| H["record the nonce"]
@@ -99,7 +97,11 @@ So the key and its window are one value with one deadline, set at the commit. Fr
 
 The sender also changes keys every 2 minutes. If it kept doing so through an outage, it would end up several epochs ahead. The receiver accepts only one epoch forward, so it would drop everything once the network came back.
 
-So the timer fires only if a cell from the peer has authenticated in the current epoch. Only the receiving half knows that. If a caller forgot to pass it on, the timer would never fire and nothing would look broken, so `Duplex` owns both halves and passes it on itself.
+So both triggers wait until the peer has confirmed a cell of the current epoch. Hearing from the peer is not enough: that shows the way back works, not the way there.
+
+The two sides exchange one number for this. `Duplex::epoch_echo` gives the highest epoch in which this side has accepted a cell, and the framing layer sends it back to the peer, which passes it to `Duplex::on_epoch_ack`. Before the first cell there is nothing to confirm, so `epoch_echo` is `None`. Sending `ReceiverState::current_epoch` instead would confirm epoch 0 to a peer nobody has heard yet.
+
+If the sequence numbers run out before a confirmation arrives, the sender stops and asks for a re-handshake. A late confirmation does not change that.
 
 ### Reused nonces
 
@@ -112,14 +114,17 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 | Attack or Network Fault | What Breaks Without Defense | Enforced Invariant | Exact Rust Symbol (file:item) | Deterministic Test (test_fn) |
 | --- | --- | --- | --- | --- |
 | Cells lost across a key change | Receiver stays on the old key | The first genuine cell of the next epoch moves it | `src/receiver.rs:Receiver::open_next` | `vector_6_cross_boundary_burst_loss` |
-| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. At most 4 failed checks per window, one derivation | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
+| Forged cell, one epoch ahead | Receiver moves to a key nobody uses | No commit without a valid tag. One check per cell, one derivation per epoch | `src/receiver.rs:Receiver::open_next` | `vector_4_forged_future_epoch`, `forged_next_epoch_flood_is_bounded` |
 | Forged cell, further ahead | Unbounded key derivation | Dropped before the cipher | `src/receiver.rs:Receiver::open` | `vector_4_forged_future_epoch` |
 | Replay in the current epoch | Data delivered twice | Dropped before decryption | `src/replay.rs:ReplayWindow::check` | `replay_window_edge`, `ring_matches_a_set_model` |
 | Replay of an old-epoch cell | Delivered again after the key change | The old window is kept, checked and updated | `src/receiver.rs:Epoch::open` | `vector_2_delayed_in_window_cell` |
 | Old cells sent to keep the old key alive | Old key is never erased | The deadline is set once, at the commit | `src/receiver.rs:Receiver::tick` | `vector_3_expired_grace_cap` |
 | Forged cell with a future sequence number | A genuine cell's nonce is used up | Nonces are marked only after authentication | `src/replay.rs:ReplayWindow::mark` | `a_failed_check_does_not_use_up_the_nonce` |
 | Bits changed in transit | Altered header or data accepted | The tag covers the header and the ciphertext | `src/cipher.rs:ChaChaPoly` | `bit_flips_against_the_real_cipher` |
-| Outage longer than 2 minutes | Timer moves the sender out of reach | At most one timer rekey without hearing the peer | `src/sender.rs:Sender::tick` | `vector_7_multi_interval_outage_recovery` |
+| Outage longer than 2 minutes | Timer moves the sender out of reach | The timer waits for a confirmation of this epoch | `src/sender.rs:Sender::tick` | `vector_7_multi_interval_outage_recovery`, `vector_9_hearing_the_peer_first_after_an_outage_keeps_the_timer_held` |
+| Only one direction loses cells | Hearing the peer moves the sender out of reach | Only a confirmation of this epoch counts | `src/sender.rs:Sender::on_epoch_ack` | `vector_10_one_way_loss_holds_after_one_rekey` |
+| Every cell of an epoch is lost | Count limit moves the sender out of reach | An unconfirmed epoch ends in a re-handshake | `src/sender.rs:Sender::seal` | `vector_8_and_12_a_lost_epoch_ends_in_a_rehandshake` |
+| Nothing received yet | Epoch 0 is confirmed too early | No echo before the first accepted cell | `src/receiver.rs:Receiver::epoch_echo` | `there_is_no_epoch_to_echo_before_the_first_accepted_cell` |
 | Message sealed under nonce 2^64 - 1 | The next key could appear on the wire | The cipher refuses that nonce for messages | `src/cipher.rs:ChaChaPoly::message_nonce` | `the_cipher_refuses_messages_under_the_reserved_nonce` |
 | Error during the last seal of an epoch | Nonce reused | Fallible steps come first | `src/sender.rs:Sender::seal` | `a_failed_rekey_seals_nothing` |
 | Both directions given one key | Every nonce used twice | Refused at construction | `src/duplex.rs:Duplex::new` | `duplex_refuses_one_key_for_both_directions` |
@@ -128,19 +133,9 @@ So `Sender::seal` does everything that can fail before it spends the nonce. If i
 
 `chaos_matches_the_oracle_at_every_step` exercises the loss, forgery, replay, grace, timer and clock rows together. A separate model predicts the verdict for every cell that parses, so a receiver that wrongly drops good cells fails too. It uses a fast stand-in cipher, and `chaos_with_the_real_cipher` is a shorter run with ChaCha20-Poly1305.
 
-## Known gaps
+## Integration dependency
 
-The spec has these today, and the crate follows it as written. A `known_gap` test shows each one.
-
-**A sender can get two epochs ahead.** The receiver accepts only one epoch forward, so it drops everything in that direction. It recovers if a late cell from the skipped epoch arrives. If none does, or none was ever sent, the direction stays down until the next re-handshake. The tests show five ways to get there:
-
-- A whole epoch of cells is lost. The count trigger does not wait for the peer.
-- An outage ends with the peer's cell arriving before ours.
-- Only one direction loses cells.
-- **One side only receives for two rekey intervals.** Nothing has to be lost. Every cell it receives proves the peer is alive, so its timer fires at 2 and 4 minutes. Its first cell after that is in epoch 2, and the peer is still waiting in epoch 0.
-- A forger blocks the epoch change. The session id is readable, so anyone on the path can send forged next-epoch cells. Four at the start of each one-second window use up the rate limit, and genuine next-epoch cells are dropped with the rest. If that lasts until the sender's next rekey, the direction stays down even after the forger stops.
-
-The [epoch model](../../model/FINDINGS.md) found the first three and the last, as F1 to F4. WIRE_FORMAT.md lists all five under its open questions, with candidate fixes.
+How a cell carries the epoch echo is pending ADR 0002. A caller that never passes one on holds the timer, and needs a fresh handshake when the sequence numbers run out. This draft leaves the framing and handshake layers unwired.
 
 ## Where the spec is silent
 
@@ -152,10 +147,7 @@ These are choices, not settled rules. Where the [conformance vectors](../../vect
 | When does the grace cap run? | From the receiver's commit. At exactly 10 seconds the key no longer opens anything |
 | How many old epochs are kept? | One. A second commit inside 10 seconds drops the older key early |
 | Is a late cell recorded in the old window? | Yes. Otherwise it could be replayed until the cap |
-| What is the rate limit? | 4 failures per one-second window, counted from the first failure |
-| When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as a peer cell authenticates |
-| Does a count rekey restart the timer and clear liveness? | Yes, entering any epoch does |
-| Does finishing the handshake count as hearing the peer? | No. In every epoch, epoch 0 included, only a cell that authenticates counts |
+| When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as the epoch is confirmed |
 | How does the 8-byte nonce fill the AEAD's 12 bytes? | As in Noise: four zero bytes, then the 8 bytes as they are on the wire |
 | What does `Rekey()` compute? | Noise's default: encrypt 32 zero bytes under nonce 2^64 - 1 and keep the first 32 bytes. THREAT_MODEL.md calls it "a one-way hash", which could be read as BLAKE2s and would give different keys |
 | What happens at the end of the nonce space? | Noise reserves 2^64 - 1, so the sender refuses to seal after 2^64 - 2. In the last epoch a due timer also ends the direction |

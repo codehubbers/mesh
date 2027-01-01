@@ -44,9 +44,6 @@ pub struct Parameters {
     pub grace_boundary: String,
     pub retained_prev_epochs: u64,
     pub next_key_derivation: String,
-    pub next_key_fail_limit: u32,
-    pub next_key_fail_window_ms: u64,
-    pub next_key_fail_window: String,
     pub timer_boundary: String,
     pub timer_restart: String,
     pub held_timer_release: String,
@@ -113,7 +110,6 @@ pub enum Verdict {
     DropReplay,
     DropEpochJump,
     DropAuthFail,
-    DropRateLimited,
 }
 
 /// Which key an AEAD verification was attempted under, if any. `None` means
@@ -150,16 +146,15 @@ pub struct ReceiverStateView {
     pub prev_epoch: Option<u64>,
     pub prev_expires_at_ms: Option<u64>,
     pub next_key_epoch: Option<u64>,
-    pub next_key_failures: u32,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SenderState {
     pub current_epoch: u64,
-    pub next_seq: u64,
+    pub next_seq: Option<u64>,
     pub epoch_started_at_ms: u64,
-    pub peer_live: bool,
+    pub epoch_acked: bool,
 }
 
 #[derive(Deserialize)]
@@ -177,7 +172,8 @@ pub enum SenderEvent {
         _comment: Option<String>,
         expect: SenderExpect,
     },
-    PeerAuthenticated {
+    EpochAck {
+        epoch: u64,
         t_ms: u64,
         #[serde(default, rename = "comment")]
         _comment: Option<String>,
@@ -192,6 +188,9 @@ pub struct SenderExpect {
     pub emitted_nonce: Option<String>,
     pub rekeyed: bool,
     pub timer_held: bool,
+    /// Present, and true, exactly when `next_seq` is null after the event.
+    #[serde(default)]
+    pub rehandshake_required: bool,
     pub state: SenderState,
 }
 

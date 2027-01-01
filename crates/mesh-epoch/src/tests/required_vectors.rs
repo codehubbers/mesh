@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The seven "Required test vectors" of WIRE_FORMAT.md, then the edge cases
+//! The twelve "Required test vectors" of WIRE_FORMAT.md, then the edge cases
 //! around them. The real cipher runs everywhere except in the tests that walk
 //! through a whole epoch, which would take too long in a debug build.
 
@@ -38,8 +38,17 @@ fn receiver_at(epoch: u64) -> Receiver<Probe> {
 }
 
 /// A genuine cell for any nonce, independent of any running sender.
-pub(super) fn cell(nonce: Nonce) -> Cell {
-    sender_from(nonce).seal(&pattern(), at(0)).unwrap()
+fn cell(nonce: Nonce) -> Cell {
+    first_cell(sender_from(nonce))
+}
+
+/// The first cell of any sender. Sequence 0xFFFF needs a confirmed epoch.
+pub(super) fn first_cell(mut tx: Sender<ChaChaPoly>) -> Cell {
+    let state = tx.state();
+    if state.next_sequence == Some(u16::MAX) {
+        tx.on_epoch_ack(state.current_epoch, at(0)).unwrap();
+    }
+    tx.seal(&pattern(), at(0)).unwrap()
 }
 
 /// A cell with the right session id and a chosen nonce, but no valid tag.
@@ -71,15 +80,18 @@ fn vector_1_count_triggered_epoch_boundary() {
     let mut receiver = Receiver::new(cipher, key(), SESSION, Params::V1, at(0));
     let plaintext = pattern();
     for sequence in 0..=u16::MAX {
+        if sequence == 1 {
+            sender.on_epoch_ack(0, at(1)).unwrap();
+        }
         let cell = sender.seal(&plaintext, at(1)).unwrap();
         assert_eq!(cell.nonce(), nonce(0, sequence).as_u64());
         let opened = receiver.open(&cell, at(1)).unwrap();
         assert_eq!(opened.slot(), KeySlot::Current);
     }
 
-    // No peer cell was ever seen: the count trigger does not wait for one.
+    // The count trigger clears the ACK.
     let state = sender.state();
-    assert!(!state.peer_live);
+    assert!(!state.epoch_acked);
     assert_eq!((state.current_epoch, state.next_sequence), (1, Some(0)));
 
     let first = sender.seal(&pattern(), at(2)).unwrap();
@@ -91,6 +103,7 @@ fn vector_1_count_triggered_epoch_boundary() {
 #[test]
 fn vector_1_boundary_with_the_real_cipher() {
     let mut sender = sender_from(nonce(3, 0xfffe));
+    sender.on_epoch_ack(3, at(0)).unwrap();
     let mut receiver = receiver_at(3);
     for expected in [KeySlot::Current, KeySlot::Current, KeySlot::Next] {
         let cell = sender.seal(&pattern(), at(1)).unwrap();
@@ -187,23 +200,13 @@ fn vector_4_forged_future_epoch() {
     assert_eq!(receiver.state(), before);
 
     // One ahead costs one check each, and one derivation between them.
-    for failures in 1..=Params::V1.next_key_fail_limit {
+    for failures in 1..=16 {
         let cell = forged(nonce(4, 0));
         assert_eq!(receiver.open(&cell, at(1)).unwrap_err(), Reject::AuthFailed);
         assert_eq!(cipher.calls.open.get(), 1 + failures);
-        assert_eq!(receiver.state().next_key_failures, failures);
     }
     assert_eq!(cipher.calls.rekey.get(), 1);
 
-    // Past the limit it costs nothing.
-    for _ in 0..1000 {
-        let cell = forged(nonce(4, 0));
-        assert_eq!(
-            receiver.open(&cell, at(2)).unwrap_err(),
-            Reject::RateLimited
-        );
-    }
-    assert_eq!(cipher.calls.open.get(), 1 + Params::V1.next_key_fail_limit);
     assert_eq!(receiver.state().current_epoch, before.current_epoch);
     assert_eq!(receiver.state().highest_nonce, before.highest_nonce);
 
@@ -222,7 +225,6 @@ fn vector_5_stale_cached_key_disposal() {
     // Commit: the cached key becomes the active one and the cache is empty.
     open(&mut receiver, &cell(nonce(4, 0)), 1).unwrap();
     assert_eq!(receiver.state().next_key_epoch, None);
-    assert_eq!(receiver.state().next_key_failures, 0);
 
     // The next epoch derives a new key instead of reusing that one.
     open(&mut receiver, &cell(nonce(5, 0)), 2).unwrap();
@@ -247,6 +249,7 @@ fn vector_5_stale_cached_key_disposal() {
 #[test]
 fn vector_6_cross_boundary_burst_loss() {
     let mut sender = sender_from(nonce(7, 0xfff0));
+    sender.on_epoch_ack(7, at(0)).unwrap();
     let mut receiver = receiver_at(7);
     let cells: Vec<Cell> = (0..64)
         .map(|_| sender.seal(&pattern(), at(1)).unwrap())
@@ -266,7 +269,7 @@ fn vector_7_multi_interval_outage_recovery() {
     let mut sender = sender_from(nonce(4, 0));
     let mut receiver = receiver_at(4);
     open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
-    sender.on_peer_authenticated(at(10)).unwrap();
+    sender.on_epoch_ack(4, at(10)).unwrap();
 
     // Five minutes of keepalives into a dead path, one every ten seconds.
     let outage = INTERVAL / 2..INTERVAL * 3;
@@ -282,9 +285,9 @@ fn vector_7_multi_interval_outage_recovery() {
     assert_eq!(open(&mut receiver, &first, outage.end), Ok(KeySlot::Next));
     assert_eq!(receiver.state().current_epoch, 5);
 
-    // The peer is heard from again, which releases the held jump at once.
+    // An ACK for epoch 5 releases the held jump at once.
     assert_eq!(
-        sender.on_peer_authenticated(at(outage.end + 1)),
+        sender.on_epoch_ack(5, at(outage.end + 1)),
         Ok(TimerOutcome::Rekeyed)
     );
     let next = sender.seal(&pattern(), at(outage.end + 2)).unwrap();
@@ -292,6 +295,120 @@ fn vector_7_multi_interval_outage_recovery() {
         open(&mut receiver, &next, outage.end + 2),
         Ok(KeySlot::Next)
     );
+}
+
+/// F1 in model/FINDINGS.md: every cell of an epoch is lost, and the count limit
+/// comes before any confirmation.
+#[test]
+fn vector_8_and_12_a_lost_epoch_ends_in_a_rehandshake() {
+    let cipher = Probe::toy();
+    let mut sender = Sender::new(cipher.clone(), key(), SESSION, Params::V1, at(0));
+    let mut receiver = Receiver::new(cipher.clone(), key(), SESSION, Params::V1, at(0));
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+    let confirmed = receiver.epoch_echo().unwrap();
+    sender.on_epoch_ack(confirmed, at(0)).unwrap();
+
+    // The rest of epoch 0 and all of epoch 1 are lost. The peer still confirms
+    // epoch 0 now and then.
+    let plaintext = pattern();
+    let mut last = None;
+    let refused = loop {
+        match sender.seal(&plaintext, at(1)) {
+            Ok(cell) => last = Some(cell),
+            Err(error) => break error,
+        }
+        assert!(sender.state().current_epoch <= 1, "left epoch 1 too early");
+        if sender.state().next_sequence == Some(0x8000) {
+            sender.on_epoch_ack(confirmed, at(1)).unwrap();
+        }
+    };
+    assert_eq!(refused, SendError::RehandshakeRequired);
+    assert_eq!(sender.state().current_epoch, 1);
+    let last = last.unwrap();
+    assert_eq!(last.nonce(), nonce(1, 0xfffe).as_u64());
+
+    // Nothing more is sealed, even if the confirmation is only late.
+    let sealed = cipher.calls.seal.get();
+    assert_eq!(open(&mut receiver, &last, 2), Ok(KeySlot::Next));
+    assert_eq!(
+        sender.on_epoch_ack(receiver.epoch_echo().unwrap(), at(2)),
+        Err(SendError::RehandshakeRequired)
+    );
+    assert_eq!(
+        sender.seal(&plaintext, at(2)).unwrap_err(),
+        SendError::RehandshakeRequired
+    );
+    assert_eq!(cipher.calls.seal.get(), sealed);
+}
+
+/// F2: after an outage the peer is heard before it has heard us. Its cell can
+/// only confirm the epoch before, so the timer stays held.
+#[test]
+fn vector_9_hearing_the_peer_first_after_an_outage_keeps_the_timer_held() {
+    let mut sender = sender_from(nonce(4, 0));
+    let mut receiver = receiver_at(4);
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+    sender
+        .on_epoch_ack(receiver.epoch_echo().unwrap(), at(0))
+        .unwrap();
+
+    // The outage: one timer rekey, then the hold. Every cell of epoch 5 is lost.
+    assert_eq!(sender.tick(at(INTERVAL)), Ok(TimerOutcome::Rekeyed));
+    sender.seal(&pattern(), at(INTERVAL)).unwrap();
+    assert_eq!(sender.tick(at(INTERVAL * 2)), Ok(TimerOutcome::Held));
+
+    let resumed = INTERVAL * 2 + 1;
+    let echo = receiver.epoch_echo().unwrap();
+    assert_eq!(echo, 4);
+    assert_eq!(
+        sender.on_epoch_ack(echo, at(resumed)),
+        Ok(TimerOutcome::Held)
+    );
+    let first = sender.seal(&pattern(), at(resumed)).unwrap();
+    assert_eq!(open(&mut receiver, &first, resumed), Ok(KeySlot::Next));
+
+    // Now the peer can confirm epoch 5, and the held jump is safe.
+    let echo = receiver.epoch_echo().unwrap();
+    assert_eq!(
+        sender.on_epoch_ack(echo, at(resumed)),
+        Ok(TimerOutcome::Rekeyed)
+    );
+    let next = sender.seal(&pattern(), at(resumed)).unwrap();
+    assert_eq!(open(&mut receiver, &next, resumed), Ok(KeySlot::Next));
+}
+
+/// F3: cells keep arriving from the peer but none of ours reach it. An attacker
+/// who can drop one direction causes the same thing.
+#[test]
+fn vector_10_one_way_loss_holds_after_one_rekey() {
+    let mut sender = sender_from(nonce(4, 0));
+    let mut receiver = receiver_at(4);
+    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
+
+    let end = INTERVAL * 5;
+    for now in (1000..end).step_by(10_000) {
+        sender
+            .on_epoch_ack(receiver.epoch_echo().unwrap(), at(now))
+            .unwrap();
+        // Lost.
+        sender.seal(&pattern(), at(now)).unwrap();
+        assert!(sender.state().current_epoch <= 5);
+    }
+    assert_eq!(sender.state().current_epoch, 5);
+    assert!(sender.state().timer_held);
+    let first = sender.seal(&pattern(), at(end)).unwrap();
+    assert_eq!(open(&mut receiver, &first, end), Ok(KeySlot::Next));
+}
+
+#[test]
+fn vector_11_genuine_transition_survives_repeated_failed_checks() {
+    let mut rx = receiver_at(3);
+    let n = nonce(4, 0);
+    for now in 0..32 {
+        assert_eq!(open(&mut rx, &forged(n), now), Err(Reject::AuthFailed));
+    }
+    assert_eq!(open(&mut rx, &cell(n), 32), Ok(KeySlot::Next));
+    assert_eq!(open(&mut rx, &cell(n), 33), Err(Reject::Replay));
 }
 
 // Edge cases.
@@ -305,20 +422,18 @@ fn version_1_parameters() {
     assert_eq!(Params::V1.grace_cap_ms, 10 * 1000);
     // Not in the spec. These are the values the vectors in #34 declare.
     assert_eq!(REPLAY_WINDOW, 2048);
-    assert_eq!(Params::V1.next_key_fail_limit, 4);
-    assert_eq!(Params::V1.next_key_fail_window_ms, 1000);
 }
 
-/// Liveness has to be shown in the epoch the sender is in. A peer cell from
+/// Acknowledgement has to be shown in the epoch the sender is in. An ACK from
 /// before a count rekey must not release the timer after it.
 #[test]
-fn a_count_rekey_clears_liveness() {
+fn a_count_rekey_clears_acknowledgement() {
     let mut sender = sender_from(nonce(0, u16::MAX));
-    sender.on_peer_authenticated(at(0)).unwrap();
-    assert!(sender.state().peer_live);
+    sender.on_epoch_ack(0, at(0)).unwrap();
+    assert!(sender.state().epoch_acked);
     sender.seal(&pattern(), at(1000)).unwrap();
     assert_eq!(sender.state().current_epoch, 1);
-    assert!(!sender.state().peer_live);
+    assert!(!sender.state().epoch_acked);
     assert_eq!(sender.state().epoch_started_at, at(1000));
     assert_eq!(sender.tick(at(1000 + INTERVAL)), Ok(TimerOutcome::Held));
     assert_eq!(sender.state().current_epoch, 1);
@@ -340,13 +455,13 @@ fn the_cipher_refuses_messages_under_the_reserved_nonce() {
 
 #[test]
 fn timer_is_due_at_exactly_the_interval() {
-    let mut sender = sender_from(nonce(0, 0));
-    sender.on_peer_authenticated(at(0)).unwrap();
+    let mut sender = sender_from(nonce(0, 1));
+    sender.on_epoch_ack(0, at(0)).unwrap();
     assert_eq!(sender.tick(at(INTERVAL - 1)), Ok(TimerOutcome::Idle));
     assert_eq!(sender.tick(at(INTERVAL)), Ok(TimerOutcome::Rekeyed));
     assert_eq!(sender.state().epoch_started_at, at(INTERVAL));
-    // Liveness has to be shown again in the new epoch, but only once it is due.
-    assert!(!sender.state().peer_live && !sender.state().timer_held);
+    // Acknowledgement has to be shown again in the new epoch, but only once it is due.
+    assert!(!sender.state().epoch_acked && !sender.state().timer_held);
     assert_eq!(sender.tick(at(INTERVAL * 2)), Ok(TimerOutcome::Held));
     assert!(sender.state().timer_held);
 }
@@ -354,7 +469,7 @@ fn timer_is_due_at_exactly_the_interval() {
 #[test]
 fn a_due_rekey_happens_before_the_cell_is_sealed() {
     let mut sender = sender_from(nonce(0, 40));
-    sender.on_peer_authenticated(at(0)).unwrap();
+    sender.on_epoch_ack(0, at(0)).unwrap();
     let cell = sender.seal(&pattern(), at(INTERVAL)).unwrap();
     assert_eq!(cell.nonce(), 1 << 16);
 }
@@ -377,7 +492,7 @@ fn a_clock_that_steps_back_revives_nothing() {
 
     // The sender's clock holds too: an epoch entered late does not start early.
     let mut sender = sender_from(nonce(0, u16::MAX));
-    sender.tick(at(5000)).unwrap();
+    sender.on_epoch_ack(0, at(5000)).unwrap();
     sender.seal(&pattern(), at(0)).unwrap();
     assert_eq!(sender.state().epoch_started_at, at(5000));
 }
@@ -426,116 +541,8 @@ fn a_second_commit_inside_the_grace_cap_drops_the_older_key() {
     );
 }
 
-#[test]
-fn rate_limit_delays_a_genuine_transition_by_one_window() {
-    let window = Params::V1.next_key_fail_window_ms;
-    let genuine = cell(nonce(4, 0));
-    let mut receiver = receiver_at(3);
-    for now in 50..50 + u64::from(Params::V1.next_key_fail_limit) {
-        open(&mut receiver, &forged(nonce(4, 0)), now).unwrap_err();
-    }
-    // The spec asks for this limit, and this is its price: while it is
-    // reached, a genuine cell is dropped too.
-    assert_eq!(
-        open(&mut receiver, &genuine, 50 + window - 1),
-        Err(Reject::RateLimited)
-    );
-    assert_eq!(
-        open(&mut receiver, &genuine, 50 + window),
-        Ok(KeySlot::Next)
-    );
-}
-
-// The `known_gap` tests show behavior nobody wants, but that follows from
-// WIRE_FORMAT.md as written. F1 to F4 are the numbers model/FINDINGS.md
-// gives them. If the spec gains a rule that prevents them, these tests should
-// change with it.
-
-/// F1: the count trigger does not wait for the peer, and every cell of an epoch
-/// is lost.
-#[test]
-fn known_gap_losing_a_whole_epoch_strands_the_direction() {
-    let cipher = Probe::toy();
-    let mut sender = Sender::new(cipher.clone(), key(), SESSION, Params::V1, at(0));
-    let mut receiver = Receiver::new(cipher, key(), SESSION, Params::V1, at(0));
-    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
-
-    // The rest of epoch 0 and all of epoch 1 are lost.
-    let plaintext = pattern();
-    while sender.state().current_epoch < 2 {
-        sender.seal(&plaintext, at(1)).unwrap();
-    }
-    let stranded = sender.seal(&pattern(), at(2)).unwrap();
-    assert_eq!(open(&mut receiver, &stranded, 2), Err(Reject::EpochJump));
-}
-
-/// F2: after an outage the peer is heard before it has heard us, so the held
-/// jump runs while the receiver is still one epoch behind.
-#[test]
-fn known_gap_hearing_the_peer_first_after_an_outage_strands_the_direction() {
-    let mut sender = sender_from(nonce(4, 0));
-    let mut receiver = receiver_at(4);
-    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
-    sender.on_peer_authenticated(at(0)).unwrap();
-
-    // The outage: one timer rekey, then the hold. Every cell of epoch 5 is lost.
-    assert_eq!(sender.tick(at(INTERVAL)), Ok(TimerOutcome::Rekeyed));
-    sender.seal(&pattern(), at(INTERVAL)).unwrap();
-    assert_eq!(sender.tick(at(INTERVAL * 2)), Ok(TimerOutcome::Held));
-
-    let resumed = INTERVAL * 2 + 1;
-    assert_eq!(
-        sender.on_peer_authenticated(at(resumed)),
-        Ok(TimerOutcome::Rekeyed)
-    );
-    let stranded = sender.seal(&pattern(), at(resumed)).unwrap();
-    assert_eq!(
-        open(&mut receiver, &stranded, resumed),
-        Err(Reject::EpochJump)
-    );
-}
-
-/// F3: cells arrive from the peer but none of ours reach it. An attacker who can
-/// drop one direction causes the same thing.
-#[test]
-fn known_gap_one_way_loss_strands_the_direction() {
-    let mut sender = sender_from(nonce(4, 0));
-    let mut receiver = receiver_at(4);
-    for minute in 0..4 {
-        sender.on_peer_authenticated(at(minute * 60_000)).unwrap();
-        // Lost.
-        sender.seal(&pattern(), at(minute * 60_000)).unwrap();
-    }
-    sender.on_peer_authenticated(at(INTERVAL * 2)).unwrap();
-    let stranded = sender.seal(&pattern(), at(INTERVAL * 2)).unwrap();
-    assert_eq!(stranded.nonce(), nonce(6, 0).as_u64());
-    assert_eq!(
-        open(&mut receiver, &stranded, INTERVAL * 2),
-        Err(Reject::EpochJump)
-    );
-}
-
-/// Like F3, but nothing is lost and nobody attacks. One side downloads for four
-/// minutes without sending. Every cell it receives proves the peer is alive, so
-/// its timer fires twice, and its peer never sees a cell from the epoch between.
-#[test]
-fn known_gap_only_receiving_strands_the_other_direction() {
-    let other = || TransportKey::from_bytes([9; 32]);
-    let mut client = Duplex::new(key(), other(), SESSION, at(0)).unwrap();
-    let mut server = Duplex::new(other(), key(), SESSION, at(0)).unwrap();
-    for now in (0..=INTERVAL * 2).step_by(10_000) {
-        let cell = server.seal(&pattern(), at(now)).unwrap();
-        client.open(&cell, at(now)).unwrap();
-    }
-    assert_eq!(client.sender_state().current_epoch, 2);
-    let reply = client.seal(&pattern(), at(INTERVAL * 2)).unwrap();
-    assert_eq!(
-        server.open(&reply, at(INTERVAL * 2)).unwrap_err(),
-        Reject::EpochJump
-    );
-}
-
-/// The way out of the gaps above: one late cell from the skipped epoch is enough.
+/// A sender that waits for confirmations never gets two epochs ahead. If one
+/// does, a late cell from the skipped epoch still brings the receiver along.
 #[test]
 fn a_late_cell_from_the_skipped_epoch_recovers_the_direction() {
     let mut receiver = receiver_at(4);
@@ -548,36 +555,96 @@ fn a_late_cell_from_the_skipped_epoch_recovers_the_direction() {
     assert_eq!(open(&mut receiver, &ahead, 2), Ok(KeySlot::Next));
 }
 
-/// F4: a forger who gets in first in every rate-limit window keeps the
-/// receiver in its epoch. Once the sender's next rekey is due, the damage
-/// outlasts the forger.
+/// Nothing is lost and nobody attacks: one side sends a request, then downloads
+/// for ten minutes without sending. Its timer may fire once, not twice.
 #[test]
-fn known_gap_a_steady_forger_strands_the_direction() {
-    let mut sender = sender_from(nonce(3, u16::MAX));
-    let mut receiver = receiver_at(3);
-    open(&mut receiver, &sender.seal(&pattern(), at(0)).unwrap(), 0).unwrap();
-    sender.on_peer_authenticated(at(0)).unwrap();
+fn only_receiving_never_outruns_the_peer() {
+    let other = || TransportKey::from_bytes([9; 32]);
+    let mut client = Duplex::new(key(), other(), SESSION, at(0)).unwrap();
+    let mut server = Duplex::new(other(), key(), SESSION, at(0)).unwrap();
+    let request = client.seal(&pattern(), at(0)).unwrap();
+    server.open(&request, at(0)).unwrap();
 
-    // No cell is lost from here on, yet none of epoch 4 gets through.
-    let window = Params::V1.next_key_fail_window_ms as usize;
-    for now in (0..INTERVAL).step_by(window) {
-        for _ in 0..Params::V1.next_key_fail_limit {
-            open(&mut receiver, &forged(nonce(4, 0)), now).unwrap_err();
-        }
-        let genuine = sender.seal(&pattern(), at(now + 1)).unwrap();
-        assert_eq!(
-            open(&mut receiver, &genuine, now + 1),
-            Err(Reject::RateLimited)
-        );
+    let end = INTERVAL * 5;
+    for now in (0..=end).step_by(10_000) {
+        let mut plaintext = pattern();
+        plaintext[..8].copy_from_slice(&server.epoch_echo().unwrap().to_le_bytes());
+        let cell = server.seal(&plaintext, at(now)).unwrap();
+        let opened = client.open(&cell, at(now)).unwrap();
+        let echo = u64::from_le_bytes(opened.plaintext()[..8].try_into().unwrap());
+        client.on_epoch_ack(echo, at(now)).unwrap();
     }
+    assert_eq!(client.sender_state().current_epoch, 1);
+    assert!(client.sender_state().timer_held);
+    let reply = client.seal(&pattern(), at(end)).unwrap();
+    assert_eq!(server.open(&reply, at(end)).unwrap().slot(), KeySlot::Next);
+}
 
-    // The forger stops, but the sender has moved on to epoch 5.
-    let stranded = sender.seal(&pattern(), at(INTERVAL)).unwrap();
-    assert_eq!(stranded.nonce(), nonce(5, 0).as_u64());
-    assert_eq!(
-        open(&mut receiver, &stranded, INTERVAL),
-        Err(Reject::EpochJump)
+/// `current_epoch` is 0 before anything has arrived, so it must not be echoed.
+#[test]
+fn there_is_no_epoch_to_echo_before_the_first_accepted_cell() {
+    let mut receiver = receiver_at(0);
+    assert_eq!(receiver.state().current_epoch, 0);
+    assert_eq!(receiver.epoch_echo(), None);
+    for n in [nonce(0, 0), nonce(1, 0)] {
+        open(&mut receiver, &forged(n), 0).unwrap_err();
+        assert_eq!(receiver.epoch_echo(), None);
+    }
+    open(&mut receiver, &cell(nonce(0, 0)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(0));
+    open(&mut receiver, &cell(nonce(1, 7)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(1));
+    // A late cell from the previous epoch does not lower it.
+    open(&mut receiver, &cell(nonce(0, 1)), 0).unwrap();
+    assert_eq!(receiver.epoch_echo(), Some(1));
+}
+
+#[test]
+fn missing_ack_stops_count_rekey_even_after_late_ack() {
+    let probe = Probe::default();
+    let mut tx = Sender::starting_at(
+        probe.clone(),
+        key(),
+        SESSION,
+        nonce(0, u16::MAX),
+        Params::V1,
+        at(0),
     );
+    for now in [0, INTERVAL] {
+        assert_eq!(
+            tx.seal(&pattern(), at(now)).unwrap_err(),
+            SendError::RehandshakeRequired
+        );
+        assert_eq!(
+            tx.on_epoch_ack(0, at(now)),
+            Err(SendError::RehandshakeRequired)
+        );
+        assert_eq!(tx.state().next_sequence, None);
+        assert!(!tx.state().timer_held);
+    }
+    assert_eq!(probe.calls.seal.get(), 0);
+    assert_eq!(probe.calls.rekey.get(), 0);
+}
+
+#[test]
+fn only_current_epoch_ack_releases_the_timer_after_loss() {
+    let mut tx = sender_from(nonce(4, 1));
+    tx.on_epoch_ack(4, at(1)).unwrap();
+    assert_eq!(tx.tick(at(INTERVAL)), Ok(TimerOutcome::Rekeyed));
+    tx.on_epoch_ack(5, at(INTERVAL)).unwrap(); // no cell sent yet
+    tx.seal(&pattern(), at(INTERVAL)).unwrap();
+    for epoch in [4, 6, 4] {
+        assert_eq!(
+            tx.on_epoch_ack(epoch, at(3 * INTERVAL)),
+            Ok(TimerOutcome::Held)
+        );
+        assert_eq!(tx.state().current_epoch, 5);
+    }
+    assert_eq!(
+        tx.on_epoch_ack(5, at(3 * INTERVAL)),
+        Ok(TimerOutcome::Rekeyed)
+    );
+    assert_eq!(tx.on_epoch_ack(5, at(4 * INTERVAL)), Ok(TimerOutcome::Held));
 }
 
 #[test]
@@ -621,9 +688,9 @@ fn the_reserved_nonce_is_never_sent_or_accepted() {
 
 #[test]
 fn the_timer_in_the_last_epoch_ends_the_direction() {
-    let first = nonce(Nonce::MAX_EPOCH, 0);
+    let first = nonce(Nonce::MAX_EPOCH, 1);
     let mut sender = Sender::starting_at(ChaChaPoly, key(), SESSION, first, Params::V1, at(0));
-    sender.on_peer_authenticated(at(0)).unwrap();
+    sender.on_epoch_ack(Nonce::MAX_EPOCH, at(0)).unwrap();
     sender.seal(&pattern(), at(INTERVAL - 1)).unwrap();
     assert_eq!(
         sender.seal(&pattern(), at(INTERVAL)).unwrap_err(),
@@ -638,6 +705,7 @@ fn a_cipher_failure_spends_no_nonce() {
         let first = nonce(0, sequence);
         let mut sender =
             Sender::starting_at(cipher.clone(), key(), SESSION, first, Params::V1, at(0));
+        sender.on_epoch_ack(0, at(0)).unwrap();
         let before = sender.state();
         cipher.broken.set(true);
         assert_eq!(
@@ -667,6 +735,7 @@ fn a_failed_rekey_seals_nothing() {
     let cipher = Probe::default();
     let last = nonce(0, u16::MAX);
     let mut sender = Sender::starting_at(cipher.clone(), key(), SESSION, last, Params::V1, at(0));
+    sender.on_epoch_ack(0, at(0)).unwrap();
     let before = sender.state();
     cipher.rekey_broken.set(true);
     assert_eq!(
@@ -709,7 +778,7 @@ fn cells_for_someone_else_never_reach_the_cipher() {
 }
 
 #[test]
-fn duplex_passes_liveness_from_receiver_to_sender() {
+fn reverse_traffic_alone_never_rekeys_an_idle_sender() {
     let other = || TransportKey::from_bytes([9; 32]);
     let mut a = Duplex::new(key(), other(), SESSION, at(0)).unwrap();
     let mut b = Duplex::new(other(), key(), SESSION, at(0)).unwrap();
@@ -724,7 +793,12 @@ fn duplex_passes_liveness_from_receiver_to_sender() {
     assert_eq!(a.sender_state().current_epoch, 0);
 
     a.open(&hello, at(INTERVAL)).unwrap();
-    assert_eq!(a.sender_state().current_epoch, 1);
+    let another = b.seal(&pattern(), at(2 * INTERVAL)).unwrap();
+    a.open(&another, at(2 * INTERVAL)).unwrap();
+    assert_eq!(a.tick(at(2 * INTERVAL)), Ok(TimerOutcome::Held));
+    let first = a.seal(&pattern(), at(2 * INTERVAL)).unwrap();
+    assert_eq!(first.nonce(), 0);
+    b.open(&first, at(2 * INTERVAL)).unwrap();
 }
 
 #[test]

@@ -60,8 +60,6 @@ struct Receiver {
     window: ReplayWindow,
     prev: Option<PrevEpoch>,
     next_key_epoch: Option<u64>,
-    next_key_failures: u32,
-    fail_window_start_ms: Option<u64>,
 }
 
 impl Receiver {
@@ -73,8 +71,6 @@ impl Receiver {
             window: ReplayWindow::default(),
             prev: None,
             next_key_epoch: None,
-            next_key_failures: 0,
-            fail_window_start_ms: None,
         }
     }
 
@@ -107,24 +103,10 @@ impl Receiver {
         }
 
         if epoch == current + 1 {
-            // "The receiver derives next_key speculatively, caches it, and
-            // rate-limits failed verification attempts against it."
-            if self
-                .fail_window_start_ms
-                .is_some_and(|start| t_ms - start >= self.params.next_key_fail_window_ms)
-            {
-                self.next_key_failures = 0;
-                self.fail_window_start_ms = None;
-            }
-            if self.next_key_failures >= self.params.next_key_fail_limit {
-                return (Verdict::DropRateLimited, AeadKey::None);
-            }
             self.next_key_epoch = Some(epoch);
             if !auth_ok {
-                // "A forged future nonce costs at most one cached AEAD check
-                // and causes no state change."
-                self.next_key_failures += 1;
-                self.fail_window_start_ms.get_or_insert(t_ms);
+                // "A forged future nonce costs at most one cached AEAD check,
+                // and the only state it can change is the next_key cache."
                 return (Verdict::DropAuthFail, AeadKey::Next);
             }
             // "incoming epoch transitions are strictly wire-driven by the
@@ -143,8 +125,6 @@ impl Receiver {
             // direction commits an epoch transition (promoting it to the
             // active key)".
             self.next_key_epoch = None;
-            self.next_key_failures = 0;
-            self.fail_window_start_ms = None;
             return (Verdict::Accept, AeadKey::Next);
         }
 
@@ -188,7 +168,6 @@ impl Receiver {
             prev_epoch: self.prev.as_ref().map(|p| p.epoch),
             prev_expires_at_ms: self.prev.as_ref().map(|p| p.expires_at_ms),
             next_key_epoch: self.next_key_epoch,
-            next_key_failures: self.next_key_failures,
         }
     }
 }
@@ -202,53 +181,73 @@ struct Sender {
     state: SenderState,
 }
 
+/// What one event did, next to the new state.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SenderOutcome {
+    emitted: Option<u64>,
+    rekeyed: bool,
+    timer_held: bool,
+    rehandshake_required: bool,
+}
+
 impl Sender {
     /// Enter the next epoch: "starts the next epoch at sequence 0
-    /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the liveness
-    /// flag are both scoped to the epoch ("since entering current_epoch").
+    /// (nonce = (current_epoch + 1) << 16)". The rekey timer and the ACK
+    /// flag are both scoped to the epoch ("on every epoch entry").
     fn advance(&mut self, t_ms: u64) {
         self.state.current_epoch += 1;
-        self.state.next_seq = 0;
+        self.state.next_seq = Some(0);
         self.state.epoch_started_at_ms = t_ms;
-        self.state.peer_live = false;
+        self.state.epoch_acked = false;
     }
 
     fn timer_due(&self, t_ms: u64) -> bool {
         t_ms - self.state.epoch_started_at_ms >= self.spec.rekey_interval_ms
     }
 
-    /// Returns (emitted nonce, rekeyed, timer_held).
-    fn on_event(&mut self, t_ms: u64, event: &SenderEvent) -> (Option<u64>, bool, bool) {
-        let mut rekeys = 0;
-        if matches!(event, SenderEvent::PeerAuthenticated { .. }) {
-            // "it has received at least one authenticated cell from the peer
-            // since entering current_epoch (proving peer liveness)"
-            self.state.peer_live = true;
+    fn on_event(&mut self, t_ms: u64, event: &SenderEvent) -> SenderOutcome {
+        let stopped = SenderOutcome {
+            rehandshake_required: true,
+            ..SenderOutcome::default()
+        };
+        // "Once it has stopped, a later confirmation does not cancel the
+        // re-handshake."
+        if self.state.next_seq.is_none() {
+            return stopped;
         }
-        // "When the timer fires ... the sender advances to the next epoch ...
-        // only if it has received at least one authenticated cell from the
-        // peer since entering current_epoch ... [otherwise] the sender holds
-        // the timer jump until peer liveness resumes."
-        if self.timer_due(t_ms) && self.state.peer_live {
+        let mut rekeys = 0;
+        if let SenderEvent::EpochAck { epoch, .. } = event {
+            self.state.epoch_acked |=
+                *epoch == self.state.current_epoch && self.state.next_seq.is_some_and(|n| n > 0);
+        }
+        if self.timer_due(t_ms) && self.state.epoch_acked {
             self.advance(t_ms);
             rekeys += 1;
         }
         let mut emitted = None;
         if matches!(event, SenderEvent::Send { .. }) {
-            let nonce = (self.state.current_epoch << self.spec.epoch_shift) | self.state.next_seq;
-            emitted = Some(nonce);
-            if self.state.next_seq == self.spec.messages_per_epoch - 1 {
-                // "after sending the 2^16-th message in an epoch (sequence
-                // 0xFFFF), the sender unconditionally calls Rekey()"
+            let seq = self.state.next_seq.expect("checked above");
+            let last = seq == self.spec.messages_per_epoch - 1;
+            if last && !self.state.epoch_acked {
+                self.state.next_seq = None;
+                return stopped;
+            }
+            emitted = Some((self.state.current_epoch << self.spec.epoch_shift) | seq);
+            if last {
                 self.advance(t_ms);
                 rekeys += 1;
             } else {
-                self.state.next_seq += 1;
+                self.state.next_seq = Some(seq + 1);
             }
         }
         assert!(rekeys <= 1, "at most one Rekey() per event");
-        let held = self.timer_due(t_ms) && !self.state.peer_live;
-        (emitted, rekeys == 1, held)
+        let held = self.timer_due(t_ms) && !self.state.epoch_acked;
+        SenderOutcome {
+            emitted,
+            rekeyed: rekeys == 1,
+            timer_held: held,
+            rehandshake_required: false,
+        }
     }
 }
 
@@ -309,13 +308,15 @@ fn run_sender(id: &str, spec: SpecParameters, initial: SenderState, events: &[Se
     for (index, event) in events.iter().enumerate() {
         let (SenderEvent::Send { t_ms, expect, .. }
         | SenderEvent::Tick { t_ms, expect, .. }
-        | SenderEvent::PeerAuthenticated { t_ms, expect, .. }) = event;
+        | SenderEvent::EpochAck { t_ms, expect, .. }) = event;
         check_monotonic(id, &mut last, *t_ms);
-        let (emitted, rekeyed, held) = tx.on_event(*t_ms, event);
-        let want = expect.emitted_nonce.as_deref().map(parse_nonce);
-        assert_eq!(emitted, want, "{id} event {index}: emitted_nonce");
-        assert_eq!(rekeyed, expect.rekeyed, "{id} event {index}: rekeyed");
-        assert_eq!(held, expect.timer_held, "{id} event {index}: timer_held");
+        let want = SenderOutcome {
+            emitted: expect.emitted_nonce.as_deref().map(parse_nonce),
+            rekeyed: expect.rekeyed,
+            timer_held: expect.timer_held,
+            rehandshake_required: expect.rehandshake_required,
+        };
+        assert_eq!(tx.on_event(*t_ms, event), want, "{id} event {index}");
         assert_eq!(tx.state, expect.state, "{id} event {index}: state");
     }
 }
@@ -336,16 +337,13 @@ fn spec_parameters_match_wire_format_v1() {
 fn declared_gap_choices_are_the_ones_the_reference_implements() {
     let p = load().parameters;
     assert!(p.replay_window > 0);
-    assert!(p.next_key_fail_limit > 0);
-    assert!(p.next_key_fail_window_ms > 0);
     assert_eq!(p.grace_clock_start, "receiver_commit");
     assert_eq!(p.grace_boundary, "expired_at_deadline");
     assert_eq!(p.retained_prev_epochs, 1);
     assert_eq!(p.next_key_derivation, "lazy");
-    assert_eq!(p.next_key_fail_window, "fixed_from_first_failure");
     assert_eq!(p.timer_boundary, "due_at_interval");
     assert_eq!(p.timer_restart, "every_epoch_entry");
-    assert_eq!(p.held_timer_release, "on_peer_authenticated");
+    assert_eq!(p.held_timer_release, "on_epoch_ack");
 }
 
 #[test]
@@ -387,11 +385,8 @@ fn every_vector_is_well_formed_and_all_required_cases_are_covered() {
             cases.entry(*case).or_default().insert(role);
         }
     }
-    // WIRE_FORMAT.md "Required test vectors" lists seven cases.
-    assert_eq!(
-        cases.keys().copied().collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7]
-    );
+    // WIRE_FORMAT.md "Required test vectors" lists twelve cases.
+    assert!(cases.keys().copied().eq(1..=12), "{:?}", cases.keys());
     // Cases 1 and 7 constrain both the sender and the receiver.
     for case in [1, 7] {
         assert_eq!(cases[&case].len(), 2, "case {case} needs both roles");

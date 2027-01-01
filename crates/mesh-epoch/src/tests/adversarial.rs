@@ -3,7 +3,8 @@
 //! Two endpoints talk through a hostile network, from fixed seeds.
 //!
 //! The network loses, reorders, duplicates, replays, reflects, corrupts and
-//! forges cells, goes dark for a while, and the clock sometimes steps back.
+//! forges cells, goes dark for a while in one or both directions, and the clock
+//! sometimes steps back.
 //! For every delivery an oracle states the exact verdict WIRE_FORMAT.md calls
 //! for, so a receiver that wrongly drops good cells fails just like one that
 //! accepts bad ones.
@@ -27,8 +28,6 @@ use crate::{KeySlot, ReceiverState, Reject, TimerOutcome, TransportKey};
 const FAST: Params = Params {
     rekey_interval_ms: 400,
     grace_cap_ms: 120,
-    next_key_fail_limit: 4,
-    next_key_fail_window_ms: 60,
 };
 
 type Wire = [u8; CELL_SIZE];
@@ -43,8 +42,6 @@ struct Ledger {
     current_epoch: u64,
     /// The epoch it should still keep a key for, and until when.
     previous: Option<(u64, u64)>,
-    failures: u32,
-    first_failure_at: Option<u64>,
 }
 
 struct Endpoint {
@@ -52,9 +49,9 @@ struct Endpoint {
     cipher: Probe,
     /// The latest time this endpoint has been shown.
     clock: u64,
-    /// Whether a peer cell was accepted since this endpoint entered its epoch.
-    heard_peer: bool,
-    /// Timer rekeys since a peer cell was last accepted.
+    /// Whether the peer acknowledged this sending epoch.
+    acked: bool,
+    /// Timer rekeys since a matching ACK.
     unheard_rekeys: u32,
 }
 
@@ -67,7 +64,8 @@ struct World {
     in_flight: Vec<(usize, Wire)>,
     captured: Vec<(usize, Wire)>,
     now: u64,
-    dark_until: u64,
+    /// Until when the cells sent by endpoint i are lost.
+    dark_until: [u64; 2],
     seen: BTreeMap<String, u32>,
 }
 
@@ -100,7 +98,7 @@ fn session(rng: &mut Rng, toy: bool) -> ([u8; 16], [Endpoint; 2], [Ledger; 2]) {
             halves: Halves { sender, receiver },
             cipher,
             clock: 0,
-            heard_peer: false,
+            acked: false,
             unheard_rekeys: 0,
         }
     });
@@ -123,7 +121,7 @@ impl World {
             in_flight: Vec::new(),
             captured: Vec::new(),
             now: 0,
-            dark_until: 0,
+            dark_until: [0; 2],
             seen: BTreeMap::new(),
         }
     }
@@ -151,7 +149,22 @@ impl World {
         }
         let reading = self.read_clock(me);
         let before = self.ends[me].halves.sender.state();
-        let cell = self.ends[me].halves.seal(&plaintext, at(reading)).unwrap();
+        // Piggyback the highest epoch actually received on the reverse path.
+        let echo = self.ledgers[1 - me].accepted.iter().max().map(|n| n >> 16);
+        assert_eq!(self.ends[me].halves.receiver.epoch_echo(), echo);
+        let echo = echo.unwrap_or(u64::MAX);
+        plaintext[..8].copy_from_slice(&echo.to_le_bytes());
+        let cell = match self.ends[me].halves.seal(&plaintext, at(reading)) {
+            Ok(cell) => cell,
+            Err(crate::SendError::RehandshakeRequired) => {
+                assert!(!self.ends[me].acked);
+                assert_eq!(before.next_sequence, Some(u16::MAX));
+                self.note("missing ACK at count limit");
+                self.rehandshake();
+                return;
+            }
+            Err(e) => panic!("{e:?}"),
+        };
         let after = self.ends[me].halves.sender.state();
 
         // Strictly increasing within a session: no nonce is ever reused.
@@ -172,14 +185,20 @@ impl World {
             self.timer_rekeyed(me);
         }
         if by_count {
+            assert!(self.ends[me].acked);
             self.note("count rekey");
-            self.ends[me].heard_peer = false;
+            self.ends[me].acked = false;
         }
-        assert_eq!(after.peer_live, self.ends[me].heard_peer);
+        assert_eq!(after.epoch_acked, self.ends[me].acked);
 
         self.captured.push((me, *cell.as_bytes()));
-        if self.now < self.dark_until {
-            self.note("lost in outage");
+        if self.now < self.dark_until[me] {
+            let both = self.now < self.dark_until[1 - me];
+            self.note(if both {
+                "lost in outage"
+            } else {
+                "lost in one direction"
+            });
         } else {
             self.in_flight.push((1 - me, *cell.as_bytes()));
         }
@@ -187,8 +206,8 @@ impl World {
 
     fn timer_rekeyed(&mut self, me: usize) {
         self.note("timer rekey");
-        assert!(self.ends[me].heard_peer, "the timer fired without liveness");
-        self.ends[me].heard_peer = false;
+        assert!(self.ends[me].acked, "the timer fired without ACK");
+        self.ends[me].acked = false;
         self.ends[me].unheard_rekeys += 1;
         assert!(self.ends[me].unheard_rekeys <= 1, "timer drift above one");
     }
@@ -199,10 +218,7 @@ impl World {
         match outcome {
             TimerOutcome::Idle => {}
             TimerOutcome::Held => {
-                assert!(
-                    !self.ends[me].heard_peer,
-                    "held although the peer was heard"
-                );
+                assert!(!self.ends[me].acked, "held despite ACK");
                 self.note("timer held");
             }
             TimerOutcome::Rekeyed => self.timer_rekeyed(me),
@@ -265,24 +281,9 @@ impl World {
         if epoch > ledger.current_epoch + 1 {
             Err(Reject::EpochJump)
         } else if epoch == ledger.current_epoch + 1 {
-            if ledger
-                .first_failure_at
-                .is_some_and(|at| clock - at >= FAST.next_key_fail_window_ms)
-            {
-                ledger.failures = 0;
-                ledger.first_failure_at = None;
-            }
-            if ledger.failures >= FAST.next_key_fail_limit {
-                return Err(Reject::RateLimited);
-            }
             if genuine {
-                ledger.failures = 0;
-                ledger.first_failure_at = None;
                 ledger.previous = Some((ledger.current_epoch, clock + FAST.grace_cap_ms));
                 ledger.current_epoch = epoch;
-            } else {
-                ledger.failures += 1;
-                ledger.first_failure_at.get_or_insert(clock);
             }
             verdict(KeySlot::Next)
         } else if epoch == ledger.current_epoch {
@@ -347,13 +348,23 @@ impl World {
                     assert_eq!(after.current_epoch, idle.current_epoch + 1);
                     assert_eq!(after.prev_epoch, Some(idle.current_epoch));
                     assert_eq!(after.prev_expires_at, Some(at(clock + FAST.grace_cap_ms)));
-                    assert_eq!((after.next_key_epoch, after.next_key_failures), (None, 0));
+                    assert_eq!(after.next_key_epoch, None);
                 } else {
                     assert_eq!(after.current_epoch, idle.current_epoch);
                     assert_eq!(after.prev_expires_at, idle.prev_expires_at);
                 }
-                self.ends[to].unheard_rekeys = 0;
-                self.ends[to].heard_peer = true;
+                assert_eq!(sender_before, sender_after);
+                let echo = u64::from_le_bytes(opened.plaintext()[..8].try_into().unwrap());
+                if echo == sender_before.current_epoch {
+                    self.ends[to].unheard_rekeys = 0;
+                    self.ends[to].acked = true;
+                }
+                self.ends[to]
+                    .halves
+                    .sender
+                    .on_epoch_ack(echo, at(reading))
+                    .unwrap();
+                let sender_after = self.ends[to].halves.sender.state();
                 if sender_after.current_epoch != sender_before.current_epoch {
                     self.note("held timer released");
                     self.timer_rekeyed(to);
@@ -364,13 +375,12 @@ impl World {
                 let mut comparable = after;
                 if claims_next {
                     comparable.next_key_epoch = idle.next_key_epoch;
-                    comparable.next_key_failures = idle.next_key_failures;
                 }
                 assert_eq!(comparable, idle, "a rejected cell changed state");
                 assert_eq!(
-                    (sender_after.current_epoch, sender_after.peer_live),
-                    (sender_before.current_epoch, sender_before.peer_live),
-                    "a rejected cell counted as liveness"
+                    (sender_after.current_epoch, sender_after.epoch_acked),
+                    (sender_before.current_epoch, sender_before.epoch_acked),
+                    "a rejected cell counted as an acknowledgement"
                 );
             }
         }
@@ -426,9 +436,9 @@ impl World {
                 for byte in cell.payload_mut().iter_mut().step_by(37) {
                     *byte = self.rng.next() as u8;
                 }
-                // Sometimes a flood, to reach the rate limit.
+                // Sometimes a flood, to exercise the cached key.
                 if kind == 4 && self.rng.below(2) == 0 {
-                    for _ in 0..FAST.next_key_fail_limit {
+                    for _ in 0..8 {
                         self.deliver(to, cell.as_bytes());
                     }
                 }
@@ -451,7 +461,7 @@ impl World {
         let toy = self.ends[0].cipher.toy;
         (self.session_id, self.ends, self.ledgers) = session(&mut self.rng, toy);
         self.now = 0;
-        self.dark_until = 0;
+        self.dark_until = [0; 2];
         self.note("re-handshake");
     }
 
@@ -480,12 +490,13 @@ impl World {
                 self.note("burst loss");
             }
             96 if self.rng.below(4) == 0 => {
-                self.dark_until = self.now + FAST.rekey_interval_ms * 3;
+                self.dark_until = [self.now + FAST.rekey_interval_ms * 3; 2];
                 self.note("outage");
             }
-            97 if self.stranded() => {
-                self.note("stranded two epochs apart");
-                self.rehandshake();
+            97 if self.rng.below(4) == 0 => {
+                let me = self.rng.below(2);
+                self.dark_until[me] = self.now + FAST.rekey_interval_ms * 3;
+                self.note("one-way outage");
             }
             98 if self.rng.below(10) == 0 => self.rehandshake(),
             _ => {}
@@ -499,6 +510,7 @@ fn run(rounds: u64, steps: usize, toy: bool) -> BTreeMap<String, u32> {
         let mut world = World::new(round, toy);
         for _ in 0..steps {
             world.step();
+            assert!(!world.stranded());
         }
         for (event, count) in world.seen {
             *seen.entry(event).or_default() += count;
@@ -508,7 +520,7 @@ fn run(rounds: u64, steps: usize, toy: bool) -> BTreeMap<String, u32> {
 }
 
 /// Every one of these must actually happen, or the sweep proves nothing.
-const MUST_OCCUR: [&str; 19] = [
+const MUST_OCCUR: [&str; 21] = [
     "Ok(Current)",
     "Ok(Previous)",
     "Ok(Next)",
@@ -517,15 +529,17 @@ const MUST_OCCUR: [&str; 19] = [
     "Err(ReservedNonce)",
     "Err(EpochJump)",
     "Err(Replay)",
-    "Err(RateLimited)",
     "Err(AuthFailed)",
     "rejected by codec",
     "count rekey",
+    "missing ACK at count limit",
     "timer rekey",
     "timer held",
     "held timer released",
     "burst loss",
     "lost in outage",
+    "one-way outage",
+    "lost in one direction",
     "clock stepped back",
     "re-handshake",
 ];
@@ -551,10 +565,7 @@ fn chaos_with_the_real_cipher() {
 #[test]
 fn every_single_bit_flip_is_rejected() {
     let cipher = Probe::toy();
-    let params = Params {
-        next_key_fail_limit: u32::MAX,
-        ..Params::V1
-    };
+    let params = Params::V1;
     let mut sender =
         Sender::starting_at(cipher.clone(), key(), SESSION, nonce(6, 100), params, at(0));
     let mut receiver = Receiver::starting_at(cipher, key(), SESSION, 6, params, at(0));
@@ -597,7 +608,7 @@ fn bit_flips_against_the_real_cipher() {
     receiver.open(&genuine, at(0)).unwrap();
 }
 
-/// A steady flood of forged next-epoch cells buys a fixed number of checks.
+/// Many checks share one derivation.
 #[test]
 fn forged_next_epoch_flood_is_bounded() {
     let cipher = Probe::toy();
@@ -612,8 +623,7 @@ fn forged_next_epoch_flood_is_bounded() {
             receiver.open(&forged, at(now)).unwrap_err();
         }
     }
-    let budget = Params::V1.next_key_fail_limit * seconds as u32;
-    assert!(cipher.calls.open.get() <= budget);
+    assert_eq!(cipher.calls.open.get(), (seconds * 3000) as u32);
     assert_eq!(cipher.calls.rekey.get(), 1);
     assert_eq!(receiver.state().current_epoch, 0);
 }

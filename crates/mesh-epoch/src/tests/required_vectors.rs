@@ -38,10 +38,15 @@ fn receiver_at(epoch: u64) -> Receiver<Probe> {
 }
 
 /// A genuine cell for any nonce, independent of any running sender.
-pub(super) fn cell(nonce: Nonce) -> Cell {
-    let mut tx = sender_from(nonce);
-    if nonce.sequence() == u16::MAX {
-        tx.on_epoch_ack(nonce.epoch(), at(0)).unwrap();
+fn cell(nonce: Nonce) -> Cell {
+    first_cell(sender_from(nonce))
+}
+
+/// The first cell of any sender. Sequence 0xFFFF needs a confirmed epoch.
+pub(super) fn first_cell(mut tx: Sender<ChaChaPoly>) -> Cell {
+    let state = tx.state();
+    if state.next_sequence == Some(u16::MAX) {
+        tx.on_epoch_ack(state.current_epoch, at(0)).unwrap();
     }
     tx.seal(&pattern(), at(0)).unwrap()
 }

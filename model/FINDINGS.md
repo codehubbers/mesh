@@ -15,8 +15,9 @@ The findings below describe the spec at `a43b524`. A separate documentation chan
 
 | Finding | Status |
 | --- | --- |
-| F1, F2, F3 | Open question "Epoch drift beyond one epoch" in WIRE_FORMAT.md, with the acknowledgement-based hold and the immediate re-handshake at sequence `0xFFFF` as the candidate fix |
-| F4, F5, F6, F7, F8 | Open questions in WIRE_FORMAT.md |
+| F1, F2, F3 | Open question "Epoch drift beyond one epoch" in WIRE_FORMAT.md, with the acknowledgement-based hold and the immediate re-handshake at sequence `0xFFFF` as the candidate fix. ADR 0005 (proposed, PR #47) decides it; `epoch_fix_adr5` models it (see "ADR 0005" below) |
+| F4 | Fixed: WIRE_FORMAT.md has no rate limit on `next_key` checks. Each cell that claims the next epoch gets one check against the cached key (ADR 0005) |
+| F5, F6, F7, F8 | Open questions in WIRE_FORMAT.md |
 | F9 | Fixed: THREAT_MODEL.md describes per-direction epochs |
 | C1 | Resolved by ADR 0004, which proposes the strict reading |
 | C2 | Fixed: SUITE_2.md step 2 allows at most one cookie cell per initiation cell |
@@ -90,15 +91,34 @@ WF:109 uses "received at least one authenticated cell from the peer". That prove
 **The fix does not resolve F1. It turns the silent strand into a detectable stall.** When every cell of E+1 is lost and E+1's sequence space is used up, the sender may neither send (`seq == M`) nor rekey (no echo). The direction is dead until a re-handshake, exactly as before, but now the sender *knows* it is stuck.
 
 - Evidence: `traces/test_fixF1BecomesStallTest.itf.json`, and `propNoDeadStall` violated on `epoch_fix_echo` (`traces/finding_fix_echo_stall.itf.json`). On the spec model the property holds trivially.
-- A complete fix must therefore also say: a sender stalled at `seq == 0xFFFF` without an echo starts an immediate re-handshake instead of waiting for the hourly one.
+- A complete fix must therefore also say: a sender stalled at `seq == 0xFFFF` without an echo starts an immediate re-handshake instead of waiting for the hourly one. ADR 0005 says this. The paragraph "ADR 0005" below checks it.
 - A one-way direction (WF:110) never receives an echo. It would need dummy cells, or a re-handshake, to progress.
+
+**ADR 0005 (modelled in full).** ADR 0005, proposed in [PR #47](https://github.com/codehubbers/mesh/pull/47), adds the missing piece: before sealing `0xFFFF` in an unacknowledged epoch, the sender seals nothing more and starts a full re-handshake. It also drops the `next_key` rate limit (F4). `epoch_fix_adr5` models the whole rule (README, "ADR 0005 model").
+
+| Check | Result |
+| --- | --- |
+| `epoch_fix_adr5` | `propNoStrand`, `propOneAhead`, `propNoDeadStall` and all guarded invariants hold (see README for sample counts) |
+| `traces/test_adr5F1RehandshakeTest.itf.json` | The F1 scenario ends in a re-handshake, not a stall. The new session works at once |
+| `epoch_adr5_w_noRehs` | Without the re-handshake, `propNoDeadStall` fails at steps ≤ 4: the only epoch-0 cell before `0xFFFF` is lost (`traces/epoch_adr5_w_noRehs.itf.json`) |
+
+The weakened variants show which rules of the ADR the properties depend on.
+
+- **Load-bearing.** Each of these rules is needed for `propNoStrand` or for the ADR's stated bound:
+  - clearing the acknowledged state on epoch entry (`traces/epoch_adr5_w_ackNotCleared.itf.json`);
+  - ignoring confirmations of other epochs (`traces/epoch_adr5_w_ackAnyEpoch.itf.json`). In the trace the peer confirms epoch 0 while the sender is in epoch 1, and the timer then moves the sender to epoch 2;
+  - accepting only confirmations of this session, which holds because the re-handshake replaces the reverse keys too. If they survive, a confirmation of epoch 1 from the old session acknowledges epoch 1 of the new one and strands the direction (`traces/test_adr5StaleSessionAckStrandTest.itf.json`). Random simulation finds the shorter break of `propOneAhead` (`traces/epoch_adr5_w_ackAnySession.itf.json`).
+- **Not needed in this model.** Removing one of the following rules breaks none of the properties. The ADR should either say why it keeps them or drop them:
+  - *"A later acknowledgement does not cancel it."* `epoch_adr5_ws_lateAckCancels` cancels the pending re-handshake on a late acknowledgement and then seals `0xFFFF` and rekeys. Every property still holds. A genuine late acknowledgement makes `Rekey()` as safe as an early one. The rule can matter only once a re-handshake is a two-party exchange that is already under way, which this model does not have (the re-handshake is one atomic step). If that is the reason, the ADR should say so.
+  - *The check before sealing `0xFFFF`.* `epoch_adr5_ws_sealThenCheck` models the alternative the ADR considered: seal `0xFFFF`, then check at the count trigger, so an acknowledgement in between counts. Every property still holds. This supports the ADR's own reasoning, which rests on the unused nonce and the extra rule, not on safety.
+  - *"Completing the handshake does not acknowledge epoch 0."* `epoch_adr5_w_hsAcksEpoch0` keeps `propNoStrand` and `propNoDeadStall`. The receiver starts in epoch 0, so a sender in epoch 1 is still at most one ahead of it. Only `propOneAhead` fails, within 4 steps: the sender reaches epoch 1 before the receiver has accepted any cell. So the rule is needed for the ADR's sentence "a sender is never more than one epoch ahead of the epoch its peer has confirmed", read literally, not for the strand. The epoch echo of #15 needs a value for "nothing accepted yet" (the model uses −1). Without one, a receiver that echoes its current epoch acknowledges epoch 0 right after the handshake, which is this variant.
 
 ### F4. The next_key rate limit becomes an availability lever (medium/high)
 
 WF:116 says the receiver "rate-limits failed verification attempts" against `next_key`. It does not say what happens to a *genuine* next-epoch cell once the limit is hit. The model assumes the natural reading, which is that the cell is dropped without verification. An attacker that can inject but not drop can then suppress the transition by spending the budget with a forgery just before each genuine E+1 cell. That attacker reads the session id from the plaintext header (WF:27), so a shared-medium sniffer qualifies. Once the sender's count trigger fires, F1 strands the direction.
 
 - **Trace:** `traces/test_findingF4RateLimitStrandTest.itf.json` (both genuine epoch-1 cells end as `dropRateLimited`, then `stranded`). Random: `traces/finding_epoch_ratelimit_random.itf.json`.
-- **Suggestion:** an AEAD check against a *cached* `next_key` costs about the same as a check against the active key, so the expensive part is the derivation, which is cached anyway. Either drop the rate limit, or specify that it never causes a genuine-looking cell to be discarded unverified (for example, rate-limit per source address, or queue the cell).
+- **Suggestion:** an AEAD check against a *cached* `next_key` costs about the same as a check against the active key, so the expensive part is the derivation, which is cached anyway. Either drop the rate limit, or specify that it never causes a genuine-looking cell to be discarded unverified (for example, rate-limit per source address, or queue the cell). ADR 0005 drops it. `epoch_fix_adr5` has no limit, and `propNoGenuineRateLimitDrop` holds there.
 
 ### F5. One prev_key slot is not enough when an epoch is shorter than the grace cap (low)
 

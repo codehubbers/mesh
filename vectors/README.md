@@ -11,7 +11,7 @@ Language-neutral test vectors for [WIRE_FORMAT.md](../WIRE_FORMAT.md). They are 
 
 - Byte strings are lowercase hex.
 - A nonce is a string: `0x` plus 16 lowercase hex digits, for example `"0x0000000000040001"`. This is the integer value in big-endian notation, so epoch and sequence can be read off directly (here epoch 4, sequence 1). The string form is used because a 64-bit value does not fit a JSON number safely. On the wire the nonce is little-endian; `cells.json` shows those bytes.
-- Every vector has an `id`, a `comment`, and a `spec_ref`. `spec_ref` lists the WIRE_FORMAT.md requirement IDs the vector checks, comma-separated, for example `"WIRE-112, WIRE-114"`.
+- Every vector has an `id`, a `comment`, and a `spec_ref`. `spec_ref` lists the WIRE_FORMAT.md requirement IDs the vector checks, comma-separated, for example `"WIRE-112, WIRE-114"`. Until PR [#35](https://github.com/codehubbers/mesh/pull/35) lands the `[WIRE-NNN]` tags in `WIRE_FORMAT.md`, these IDs are provisional placeholders.
 - `flags` name the declared choices a vector's outcome depends on. Each flag is explained in the file's `notes`.
 - `parameters` in each file header declares every value or behavior that the spec leaves open. The vectors are correct relative to these choices. See [Spec gaps](#spec-gaps).
 
@@ -38,7 +38,7 @@ Error kinds:
 
 ## `rekey.json`
 
-These vectors model one direction of a session at the state-machine level. There is no crypto implementation yet, so the crypto is abstracted away:
+These vectors model one direction of a session at the state-machine level, with the crypto abstracted away:
 
 - `auth_ok` is an input. It says whether the cell would authenticate under the key for its epoch, if the receiver tried.
 - `aead_key` is an output. It says which key the receiver's single AEAD check used: `current`, `prev` or `next`. `none` means the cell was rejected before decryption.
@@ -49,7 +49,7 @@ With these two fields, "checked before decryption", "fails closed even if it wou
 
 ### Receiver vectors
 
-`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key`, no cached `next_key`.
+`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key` and no cached `next_key`.
 
 | Event | Fields | Expected |
 | --- | --- | --- |
@@ -110,9 +110,16 @@ Both checks also assert the following:
 
 Once WIRE_FORMAT.md carries `[WIRE-NNN]` tags, the checks also require every referenced ID to exist there.
 
+## Running the implementation checks
+
+Run `cargo test -p mesh-epoch production_rekey_vectors` for the production
+sender and receiver, or `cargo test --workspace` for both the implementation
+and the independent reference model. They share the vector format. Only the
+unit tests can initialize a production machine in the middle of an epoch.
+
 ## Spec gaps
 
-The spec does not fix the following choices. The vector files declare each one in `parameters`, and this README lists them so they can be settled in the spec.
+The spec does not fix the following choices, except for 6 and 7, which it now settles the same way. The vector files declare each one in `parameters`, and this README lists them so they can be settled in the spec.
 
 **Cell codec (`cells.json`)**
 
@@ -133,16 +140,14 @@ The spec does not fix the following choices. The vector files declare each one i
 
 ## Spec issues found while writing the vectors
 
+- **"Lockstep" in THREAT_MODEL.md (`F9` in [`model/FINDINGS.md`](../model/FINDINGS.md)).** At the time these vectors were written, THREAT_MODEL.md said "Rekey has to happen in lockstep. Both sides must rekey at the same point." WIRE_FORMAT.md, by contrast, makes rekey per-direction and wire-driven, so that receiver-side lockstep is not needed; [#32](https://github.com/codehubbers/mesh/pull/32) updated [THREAT_MODEL.md](../THREAT_MODEL.md) to match.
 - **Required case 1 says "sending 2^16 messages".** The vectors start the sender at sequence `0xFFFE` instead of emitting 65536 events. This exercises the same boundary.
 - **Required case 5 says stale keys are "never reused".** With crypto abstracted, key identity is not modeled. The vectors show that the cache is empty (`next_key_epoch` is `null`) after a commit and after a re-handshake, and that a cell for the old session's epoch is never checked against a cached key.
+
+## License
+
+The conformance vector JSON files and JSON Schemas in this directory are licensed under the [Apache License 2.0](../LICENSE), matching the code workspace so external implementations can reuse them directly. This documentation (`vectors/README.md`) is licensed under [CC BY 4.0](../LICENSE.docs).
 
 ## Author
 
 d3vn0mi
-
-### Running the implementation checks
-
-Run `cargo test -p mesh-epoch production_rekey_vectors` for the production
-sender and receiver, or `cargo test --workspace` for both the implementation
-and the independent reference model. They share the vector format. Only the
-unit tests can initialize a production machine in the middle of an epoch.

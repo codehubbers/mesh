@@ -148,8 +148,6 @@ These are choices, not settled rules. Where the [conformance vectors](../../vect
 | How many old epochs are kept? | One. A second commit inside 10 seconds drops the older key early |
 | Is a late cell recorded in the old window? | Yes. Otherwise it could be replayed until the cap |
 | When is the rekey timer due? | At exactly 2 minutes. A held jump runs as soon as the epoch is confirmed |
-| Does a count rekey clear the confirmation? | Yes, entering any epoch does |
-| Does finishing the handshake acknowledge epoch zero? | No |
 | How does the 8-byte nonce fill the AEAD's 12 bytes? | As in Noise: four zero bytes, then the 8 bytes as they are on the wire |
 | What does `Rekey()` compute? | Noise's default: encrypt 32 zero bytes under nonce 2^64 - 1 and keep the first 32 bytes. THREAT_MODEL.md calls it "a one-way hash", which could be read as BLAKE2s and would give different keys |
 | What happens at the end of the nonce space? | Noise reserves 2^64 - 1, so the sender refuses to seal after 2^64 - 2. In the last epoch a due timer also ends the direction |

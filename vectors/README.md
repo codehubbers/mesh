@@ -38,7 +38,7 @@ Error kinds:
 
 ## `rekey.json`
 
-These vectors model one direction of a session at the state-machine level. There is no crypto implementation yet, so the crypto is abstracted away:
+These vectors model one direction of a session at the state-machine level, with the crypto abstracted away:
 
 - `auth_ok` is an input. It says whether the cell would authenticate under the key for its epoch, if the receiver tried.
 - `aead_key` is an output. It says which key the receiver's single AEAD check used: `current`, `prev` or `next`. `none` means the cell was rejected before decryption.
@@ -49,7 +49,7 @@ With these two fields, "checked before decryption", "fails closed even if it wou
 
 ### Receiver vectors
 
-`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key`, no cached `next_key`.
+`initial_state` is `{current_epoch}`. It means the receiver holds the active key for that epoch, with an empty replay window, no `prev_key` and no cached `next_key`.
 
 | Event | Fields | Expected |
 | --- | --- | --- |
@@ -110,9 +110,16 @@ Both checks also assert the following:
 
 Once WIRE_FORMAT.md carries `[WIRE-NNN]` tags, the checks also require every referenced ID to exist there.
 
+## Running the implementation checks
+
+Run `cargo test -p mesh-epoch production_rekey_vectors` for the production
+sender and receiver, or `cargo test --workspace` for both the implementation
+and the independent reference model. They share the vector format. Only the
+unit tests can initialize a production machine in the middle of an epoch.
+
 ## Spec gaps
 
-The spec does not fix the following choices. The vector files declare each one in `parameters`, and this README lists them so they can be settled in the spec.
+The spec does not fix the following choices, except for 6 and 7, which it now settles the same way. The vector files declare each one in `parameters`, and this README lists them so they can be settled in the spec.
 
 **Cell codec (`cells.json`)**
 
@@ -126,7 +133,7 @@ The spec does not fix the following choices. The vector files declare each one i
 5. **Number of retained previous epochs.** One (`retained_prev_epochs = 1`). A second transition inside the grace cap discards the older prev epoch at once.
 6. **When `next_key` is derived.** Lazily, on the first cell that claims `current_epoch + 1` (`next_key_derivation = "lazy"`). The key stays cached after a failed check and is cleared on commit or re-handshake. An eager implementation would show a different `next_key_epoch`, but the same verdicts.
 7. **Repeated failed checks.** The cached key stays available: every cell that claims `current_epoch + 1` gets its own check, whatever earlier checks returned. See `rx-next-key-cache`.
-8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then come the replay window (current or prev epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
+8. **Receiver check order.** First the epoch is classified (more than `+1` ahead gives `drop_epoch_jump`). Then comes the replay window (current or prev epoch), then the single AEAD check. Grace expiry is evaluated at the start of every event.
 9. **Timer boundary.** The rekey timer is due when `t_ms - epoch_started_at_ms >= 120000` (`due_at_interval`).
 10. **Timer and liveness scope.** The timer and the `peer_live` flag restart at every epoch entry, whether count-triggered or timer-triggered (`every_epoch_entry`). Liveness observed before entering the epoch does not count.
 11. **When a held timer jump runs.** On the `peer_authenticated` event that restores liveness (`on_peer_authenticated`), not at the next send or tick.
@@ -155,10 +162,3 @@ The conformance vector JSON files and JSON Schemas in this directory are license
 ## Author
 
 d3vn0mi
-
-### Running the implementation checks
-
-Run `cargo test -p mesh-epoch production_rekey_vectors` for the production
-sender and receiver, or `cargo test --workspace` for both the implementation
-and the independent reference model. They share the vector format. Only the
-unit tests can initialize a production machine in the middle of an epoch.

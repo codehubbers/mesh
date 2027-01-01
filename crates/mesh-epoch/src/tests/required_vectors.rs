@@ -38,7 +38,7 @@ fn receiver_at(epoch: u64) -> Receiver<Probe> {
 }
 
 /// A genuine cell for any nonce, independent of any running sender.
-pub(super) fn cell(nonce: Nonce) -> Cell {
+fn cell(nonce: Nonce) -> Cell {
     sender_from(nonce).seal(&pattern(), at(0)).unwrap()
 }
 

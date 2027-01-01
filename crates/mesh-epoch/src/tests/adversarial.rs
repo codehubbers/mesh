@@ -27,8 +27,6 @@ use crate::{KeySlot, ReceiverState, Reject, TimerOutcome, TransportKey};
 const FAST: Params = Params {
     rekey_interval_ms: 400,
     grace_cap_ms: 120,
-    next_key_fail_limit: 4,
-    next_key_fail_window_ms: 60,
 };
 
 type Wire = [u8; CELL_SIZE];
@@ -43,8 +41,6 @@ struct Ledger {
     current_epoch: u64,
     /// The epoch it should still keep a key for, and until when.
     previous: Option<(u64, u64)>,
-    failures: u32,
-    first_failure_at: Option<u64>,
 }
 
 struct Endpoint {
@@ -265,24 +261,9 @@ impl World {
         if epoch > ledger.current_epoch + 1 {
             Err(Reject::EpochJump)
         } else if epoch == ledger.current_epoch + 1 {
-            if ledger
-                .first_failure_at
-                .is_some_and(|at| clock - at >= FAST.next_key_fail_window_ms)
-            {
-                ledger.failures = 0;
-                ledger.first_failure_at = None;
-            }
-            if ledger.failures >= FAST.next_key_fail_limit {
-                return Err(Reject::RateLimited);
-            }
             if genuine {
-                ledger.failures = 0;
-                ledger.first_failure_at = None;
                 ledger.previous = Some((ledger.current_epoch, clock + FAST.grace_cap_ms));
                 ledger.current_epoch = epoch;
-            } else {
-                ledger.failures += 1;
-                ledger.first_failure_at.get_or_insert(clock);
             }
             verdict(KeySlot::Next)
         } else if epoch == ledger.current_epoch {
@@ -347,7 +328,7 @@ impl World {
                     assert_eq!(after.current_epoch, idle.current_epoch + 1);
                     assert_eq!(after.prev_epoch, Some(idle.current_epoch));
                     assert_eq!(after.prev_expires_at, Some(at(clock + FAST.grace_cap_ms)));
-                    assert_eq!((after.next_key_epoch, after.next_key_failures), (None, 0));
+                    assert_eq!(after.next_key_epoch, None);
                 } else {
                     assert_eq!(after.current_epoch, idle.current_epoch);
                     assert_eq!(after.prev_expires_at, idle.prev_expires_at);
@@ -364,7 +345,6 @@ impl World {
                 let mut comparable = after;
                 if claims_next {
                     comparable.next_key_epoch = idle.next_key_epoch;
-                    comparable.next_key_failures = idle.next_key_failures;
                 }
                 assert_eq!(comparable, idle, "a rejected cell changed state");
                 assert_eq!(
@@ -426,9 +406,9 @@ impl World {
                 for byte in cell.payload_mut().iter_mut().step_by(37) {
                     *byte = self.rng.next() as u8;
                 }
-                // Sometimes a flood, to reach the rate limit.
+                // Sometimes a flood, to exercise the cached key.
                 if kind == 4 && self.rng.below(2) == 0 {
-                    for _ in 0..FAST.next_key_fail_limit {
+                    for _ in 0..8 {
                         self.deliver(to, cell.as_bytes());
                     }
                 }
@@ -508,7 +488,7 @@ fn run(rounds: u64, steps: usize, toy: bool) -> BTreeMap<String, u32> {
 }
 
 /// Every one of these must actually happen, or the sweep proves nothing.
-const MUST_OCCUR: [&str; 19] = [
+const MUST_OCCUR: [&str; 18] = [
     "Ok(Current)",
     "Ok(Previous)",
     "Ok(Next)",
@@ -517,7 +497,6 @@ const MUST_OCCUR: [&str; 19] = [
     "Err(ReservedNonce)",
     "Err(EpochJump)",
     "Err(Replay)",
-    "Err(RateLimited)",
     "Err(AuthFailed)",
     "rejected by codec",
     "count rekey",
@@ -551,10 +530,7 @@ fn chaos_with_the_real_cipher() {
 #[test]
 fn every_single_bit_flip_is_rejected() {
     let cipher = Probe::toy();
-    let params = Params {
-        next_key_fail_limit: u32::MAX,
-        ..Params::V1
-    };
+    let params = Params::V1;
     let mut sender =
         Sender::starting_at(cipher.clone(), key(), SESSION, nonce(6, 100), params, at(0));
     let mut receiver = Receiver::starting_at(cipher, key(), SESSION, 6, params, at(0));
@@ -597,7 +573,7 @@ fn bit_flips_against_the_real_cipher() {
     receiver.open(&genuine, at(0)).unwrap();
 }
 
-/// A steady flood of forged next-epoch cells buys a fixed number of checks.
+/// Many checks share one derivation.
 #[test]
 fn forged_next_epoch_flood_is_bounded() {
     let cipher = Probe::toy();
@@ -612,8 +588,7 @@ fn forged_next_epoch_flood_is_bounded() {
             receiver.open(&forged, at(now)).unwrap_err();
         }
     }
-    let budget = Params::V1.next_key_fail_limit * seconds as u32;
-    assert!(cipher.calls.open.get() <= budget);
+    assert_eq!(cipher.calls.open.get(), (seconds * 3000) as u32);
     assert_eq!(cipher.calls.rekey.get(), 1);
     assert_eq!(receiver.state().current_epoch, 0);
 }

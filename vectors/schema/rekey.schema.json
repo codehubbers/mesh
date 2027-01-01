@@ -28,7 +28,7 @@
       "additionalProperties": false,
       "required": [
         "replay_window", "grace_clock_start", "grace_boundary", "retained_prev_epochs", "next_key_derivation",
-        "next_key_fail_limit", "next_key_fail_window_ms", "next_key_fail_window", "timer_boundary", "timer_restart",
+        "timer_boundary", "timer_restart",
         "held_timer_release"
       ],
       "properties": {
@@ -51,15 +51,6 @@
         "next_key_derivation": {
           "description": "next_key is derived on the first cell that claims current_epoch + 1 and passes the pre-decryption checks; it stays cached after a failed check.",
           "const": "lazy"
-        },
-        "next_key_fail_limit": {
-          "description": "Failed verifications against next_key allowed per window; further current_epoch + 1 cells are dropped before decryption.",
-          "type": "integer", "minimum": 1
-        },
-        "next_key_fail_window_ms": { "type": "integer", "minimum": 1 },
-        "next_key_fail_window": {
-          "description": "The window opens at the first failure and resets once t_ms - start >= next_key_fail_window_ms. A commit or a re-handshake also resets it.",
-          "const": "fixed_from_first_failure"
         },
         "timer_boundary": {
           "description": "The rekey timer is due when t_ms - epoch_started_at_ms >= rekey_interval_ms.",
@@ -116,7 +107,7 @@
     "receiver_state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["current_epoch", "highest_nonce", "prev_epoch", "prev_expires_at_ms", "next_key_epoch", "next_key_failures"],
+      "required": ["current_epoch", "highest_nonce", "prev_epoch", "prev_expires_at_ms", "next_key_epoch"],
       "properties": {
         "current_epoch": { "$ref": "#/$defs/epoch" },
         "highest_nonce": {
@@ -131,8 +122,7 @@
         "next_key_epoch": {
           "description": "Epoch of the cached speculative next_key, or null if none is cached.",
           "oneOf": [{ "$ref": "#/$defs/epoch" }, { "type": "null" }]
-        },
-        "next_key_failures": { "type": "integer", "minimum": 0 }
+        }
       }
     },
     "receiver_event": {
@@ -155,7 +145,7 @@
               "additionalProperties": false,
               "required": ["verdict", "aead_key", "state"],
               "properties": {
-                "verdict": { "enum": ["accept", "drop_replay", "drop_epoch_jump", "drop_auth_fail", "drop_rate_limited"] },
+                "verdict": { "enum": ["accept", "drop_replay", "drop_epoch_jump", "drop_auth_fail"] },
                 "aead_key": {
                   "description": "Key the single AEAD check used; 'none' means the cell was rejected before decryption.",
                   "enum": ["none", "current", "prev", "next"]
@@ -190,7 +180,7 @@
         "id": true, "required_case": true, "comment": true, "spec_ref": true, "flags": true,
         "role": { "const": "receiver" },
         "initial_state": {
-          "description": "Active key for current_epoch, empty replay window, no prev_key, no cached next_key, zero failures.",
+          "description": "Active key for current_epoch, empty replay window, no prev_key, no cached next_key.",
           "type": "object",
           "additionalProperties": false,
           "required": ["current_epoch"],

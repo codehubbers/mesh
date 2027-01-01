@@ -6,8 +6,7 @@
 /// state machines clamp: a reading earlier than one they have already seen
 /// counts as the latest one. A clock that steps backwards therefore cannot bring
 /// an expired key back. Until it catches up, though, time stands still: the
-/// previous key stays, the rekey timer waits, and a used-up rate limit does not
-/// reset.
+/// previous key stays and the rekey timer waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Instant(u64);
 

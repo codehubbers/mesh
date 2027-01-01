@@ -80,8 +80,7 @@ impl Duplex {
     /// that the peer is alive.
     ///
     /// An error leaves the epoch, the active key and the replay windows alone. A
-    /// cell claiming the next epoch can still cache that epoch's key and count
-    /// one failure.
+    /// cell claiming the next epoch can still cache that epoch's key.
     pub fn open(&mut self, cell: &Cell, now: Instant) -> Result<Opened, Reject> {
         self.0.open(cell, now)
     }

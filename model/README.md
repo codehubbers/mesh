@@ -12,8 +12,8 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 
 | File | Contents |
 | --- | --- |
-| `epoch.qnt` | Epoch/rekey model and its instances (guarded, 9 weakened, 1 proposed fix) |
-| `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios |
+| `epoch.qnt` | Epoch/rekey model and its instances (guarded, 9 weakened, 1 proposed fix), and the ADR 0005 model (`epoch_fix_adr5`, 5 weakened variants, 2 twins) |
+| `epoch_vectors.qnt` | Deterministic runs: the 7 required vectors (WF:126-135), witnesses, finding scenarios, ADR 0005 scenarios |
 | `cookie.qnt` | Cookie/budget/reassembly model and its instances (strict, loose, per-source scope, 12 weakened and 3 strict twins) |
 | `cookie_vectors.qnt` | Deterministic runs: both readings, stale/rebound/forged cookies, limits, finding scenarios |
 | `downgrade.qnt` | Version downgrade model and its instances (2 guarded, 5 weakened, 1 safe twin, 1 finding run, 1 proposed fix) |
@@ -24,7 +24,7 @@ Spec problems the models exposed are listed in [FINDINGS.md](FINDINGS.md), with 
 ## Reproduce
 
 ```sh
-model/check.sh                      # about 12 minutes; rewrites model/traces/
+model/check.sh                      # about 16 minutes; rewrites model/traces/
 SAMPLES=100000 STEPS=60 model/check.sh   # deeper
 ONLY=epoch model/check.sh           # or ONLY=cookie, ONLY=downgrade
 ```
@@ -79,6 +79,19 @@ The model covers one direction in full: a sender `tx` and that direction's recei
   - The adversary can also inject forged cells with any session generation, epoch and sequence number (`advForge`). These never authenticate.
 - **Clock.** `tick` advances `now`. It drives the sender's rekey timer, the receiver's grace cap and the per-tick rate limit. The receiver never changes epoch on a tick (WF:111).
 - **Re-handshake.** `reHandshake` rotates the session generation (the session id) and resets both ends (WF:92, 96-98).
+
+### `epoch_adr5` (ADR 0005, proposed)
+
+`epoch_adr5` models the full rule of ADR 0005, `docs/adr/0005-ack-gated-epoch-advance.md`, proposed in [PR #47](https://github.com/codehubbers/mesh/pull/47). It imports `epoch` with the spec guards and keeps its receive pipeline, forward network, adversary and clock. It replaces the sender's two triggers and the reverse direction:
+
+- **Reverse direction.** `rev` is a set of reverse cells in flight. They can be lost, delayed and reordered. Each carries its session and the highest epoch the receiver had accepted a cell of in that session when it was sent, or −1 if none. This is the epoch echo of #15, with −1 for "nothing accepted yet".
+- **Acknowledgement.** Epoch E is acknowledged once the sender has sent a cell in E and then receives a reverse cell of its own session that confirms E. Confirmations of other epochs are ignored. The acknowledged state is cleared on every epoch entry. The handshake does not acknowledge epoch 0.
+- **End of epoch.** The check runs before seq M−1 (`0xFFFF`) is sealed. If E is acknowledged, `endRekey` seals M−1 and calls `Rekey()` in one step. If not, `endStall` seals nothing more and a re-handshake is pending. A later acknowledgement does not cancel it.
+- **Timer.** `timerRekey` advances only if E is acknowledged. There is no liveness hold.
+- **Re-handshake.** `stallRehs` and the hourly `reHandshake` are one atomic step: new session id, both directions reset. Reverse cells of the old session stay in flight and no longer authenticate.
+- **Receiver.** No `next_key` rate limit: `RL` is 1000, above the step bound, so the counter never reaches it. `next_key` is cached once per epoch, as in `epoch`.
+
+Each rule is a flag. `epoch_fix_adr5` sets all of them. Each weakened variant clears one.
 
 ### `cookie.qnt`
 
@@ -159,8 +172,8 @@ Loss and timeouts are the `giveUp` step: the initiator gives up after N tries (W
 | `REKEY_T` | 3 ticks | 2 min (WF:17) | Only its order relative to other events matters |
 | `GRACE` | 2 ticks | 10 s (WF:20) | Same |
 | `W` (replay window) | 2 | not fixed | Covers a whole epoch at M = 2 |
-| `RL` (next_key fails per tick) | 1 | not fixed (WF:116) | |
-| `MAX_EPOCH`, `MAX_TIME`, `MAX_GEN` | 4, 12, 1 | none | Bounds the exploration only |
+| `RL` (next_key fails per tick) | 1 (1000 in ADR 0005) | not fixed (WF:116) | ADR 0005 has no limit: 1000 is above the step bound, so it is never reached |
+| `MAX_EPOCH`, `MAX_TIME`, `MAX_GEN` | 4, 12, 1 (`MAX_GEN` = 2 in ADR 0005) | none | Bounds the exploration only. In ADR 0005 `MAX_GEN` bounds only the hourly re-handshake; the one started at an unacknowledged epoch end is not bounded |
 | `MAX_BYTES`, `MAX_FRAGS`, `MAX_STATES` | 3×1172, 3, 2 | open (S2:160) | Placeholders, as in PR #24 |
 | `LIFETIME`, `COOKIE_LIFE` | 3, 2 ticks | open (S2:104) | |
 
@@ -212,7 +225,50 @@ Results below are from `check.sh` with 20 000 samples per run, plus the deeper r
 - `vector7OutageRecoveryTest`: after a multi-interval outage, the receiver reaches E+1 on the first E+1 cell.
 - `vector6BurstLossTest`: recovery after a burst across the epoch boundary.
 
-**Required vectors.** `vector1` to `vector7` in `epoch_vectors.qnt` encode WF:129-135 one by one, using the guarded parameters. All pass: 13 epoch scenarios, 2 fix scenarios and 12 cookie scenarios, 27 in total.
+**Required vectors.** `vector1` to `vector7` in `epoch_vectors.qnt` encode WF:129-135 one by one, using the guarded parameters. All pass: 13 epoch scenarios, 2 fix scenarios, 3 ADR 0005 scenarios and 12 cookie scenarios, 30 in total.
+
+### ADR 0005 model
+
+`epoch_fix_adr5` checks two properties besides the base ones:
+
+- `propOneAhead`: the sender's epoch is at most one above the highest epoch the receiver has accepted a cell of in this session (−1 if none). This is the consequence ADR 0005 states. It is measured from the ghost set of accepted nonces, not from the sender's own acknowledged state.
+- `propNoDeadStall`, redefined for this model: the sender is at the end of its epoch, no sender step is enabled (send, `Rekey()`, timer, start of a re-handshake), no re-handshake is pending, and no acknowledgement can still arrive over the honest network. The base definition cannot be reused: it tests the base count trigger at seq M, which this model never reaches. On `epoch_fix_adr5` this property holds by construction: at the end of an epoch either `endRekey` or `endStall` is enabled, and a pending re-handshake can always run. The evidence that the rule closes the stall is therefore the violation on `epoch_adr5_w_noRehs` and the scenario `adr5F1RehandshakeTest`, not the sampled pass.
+
+| Instance | Rule removed | `propNoStrand` | `propOneAhead` | `propNoDeadStall` |
+| --- | --- | --- | --- | --- |
+| `epoch_fix_adr5` | none (ADR 0005 as written) | holds | holds | holds |
+| `epoch_adr5_w_noRehs` | re-handshake at an unacknowledged epoch end: the gate alone, as in `epoch_fix_echo` | | | **violated**, steps ≤ 4 |
+| `epoch_adr5_w_ackNotCleared` | acknowledged state cleared on epoch entry | **violated**, steps ≤ 15 | | |
+| `epoch_adr5_w_ackAnyEpoch` | confirmations of other epochs ignored | **violated**, steps ≤ 20 | | |
+| `epoch_adr5_w_ackAnySession` | re-handshake replaces the reverse keys, so only confirmations of this session count | reached by `test_adr5StaleSessionAckStrandTest` | **violated**, steps ≤ 8 | |
+| `epoch_adr5_w_hsAcksEpoch0` | the handshake does not acknowledge epoch 0 | holds | **violated**, steps ≤ 4 | holds |
+| `epoch_adr5_ws_lateAckCancels` | a later acknowledgement does not cancel the re-handshake | holds | holds | holds |
+| `epoch_adr5_ws_sealThenCheck` | the check before seq M−1 is sealed. This is the alternative in the ADR: M−1 is sealed first, the check runs at seq M, and an acknowledgement in between counts | holds | holds | holds |
+
+All eight `inv*` hold on `epoch_fix_adr5` and on the two `ws` twins. `propNoGenuineRateLimitDrop` holds on `epoch_fix_adr5`, by the choice of `RL`. The two `ws` twins keep every property, and `epoch_adr5_w_hsAcksEpoch0` keeps `propNoStrand`. So those three rules are not needed against the strand in this model. FINDINGS.md, "ADR 0005", says what that means for the ADR.
+
+**Non-vacuity.** The `epoch_fix_adr5` run reaches all 10 of its observations. Trace counts out of 20 000:
+
+| Observation | Traces |
+| --- | --- |
+| `obsEndStall`: an unacknowledged epoch end starts a re-handshake | 18 557 |
+| `obsStallRehs`: that re-handshake runs | 14 694 |
+| `obsStaleRevDropped`: a reverse cell of an old session is ignored | 6 413 |
+| `obsLateAck`: a confirmation arrives after the re-handshake started | 4 353 |
+| `obsForgedNextChecked`: a forged next-epoch cell gets its AEAD check | 3 131 |
+| `obsEndRekey`: an acknowledged epoch end seals M−1 and rekeys | 2 290 |
+| `obsTimerRekey`: the timer advances an acknowledged epoch | 1 140 |
+| `obsNewSessionCommit`: the receiver commits an epoch in a later session | 1 033 |
+| `obsTxEpoch2`: the sender reaches epoch 2 | 49 |
+| `obsRxEpoch2`: the receiver reaches epoch 2 | 9 |
+
+Coverage of epoch 2 and above is thin. Each epoch needs a full round trip before the sender may leave it, and in most traces the end-of-epoch check comes first and starts a re-handshake. The deeper runs below sample five times as many traces of 60 steps.
+
+**Scenarios** (`epoch_vectors.qnt`):
+
+- `adr5F1RehandshakeTest`: every epoch-1 cell is lost. The sender seals nothing more in epoch 1, starts a re-handshake, and the new session works at once. It is the counterpart of `fixF1BecomesStallTest`.
+- `adr5LateAckKeepsRehsTest`: the epoch-1 cell was only delayed. Its confirmation arrives after the re-handshake started and does not cancel it.
+- `adr5StaleSessionAckStrandTest` (in `epoch_adr5_w_vectors`): with the reverse keys kept across a re-handshake, a confirmation of epoch 1 from the old session acknowledges epoch 1 of the new one, and the direction is stranded.
 
 ### Cookie model
 
@@ -291,26 +347,30 @@ That is 300 000 sampled traces of up to 60 steps per instance, with no violation
 | --- | --- | --- | --- | --- |
 | `epoch_guarded` | all `inv*` of the epoch model | no violation | no violation (`0x7bc645e9a37b9f82`) | no violation (`0x1061cf4a940d5155`) |
 | `epoch_fix_echo` | `propNoStrand` + all `inv*` | no violation | no violation (`0x86794a0634d13290`) | no violation (`0x389d1fc4accca5`) |
+| `epoch_fix_adr5` | `propNoStrand`, `propOneAhead`, `propNoDeadStall`, `propNoGenuineRateLimitDrop` + all `inv*` | no violation (†) | no violation (†) (`0x4c79b7ed905e8e2e`) | no violation (†) (`0x335ac00a3dbd1ceb`) |
 | `cookie_strict` | the cookie `inv*` except `invNoPerSourceStateBeforeCookie` (C3), plus `invNoHsStateBeforeCookie` and `propNoCookieStall` | no violation (\*) | no violation (\*) (`0xfa9e2debca7be976`) | no violation (\*) (`0xdc4259d1bfe37ad8`) |
 | `cookie_loose` | `invNoAllocBeforeCookie`, `invBudget`, `invReassemblyBounded`, `invConcurrentBounded`, `invLifetime`, `invVerifiedOnlyByReachability`, `invStrictOneCookie` | no violation | no violation (`0x7b377443eba3ce84`) | no violation (`0xb8e8933d88ea5364`) |
-| `downgrade_spec` | `propNoDowngrade`, `invAgree`, `invUnknownSilent` | no violation (†) | no violation (†) (`0x964f8e84cde4e836`) | no violation (†) (`0x3785dd4d353c4e83`) |
+| `downgrade_spec` | `propNoDowngrade`, `invAgree`, `invUnknownSilent` | no violation (‡) | no violation (‡) (`0x964f8e84cde4e836`) | no violation (‡) (`0x3785dd4d353c4e83`) |
 | `downgrade_lists` | `propNoDowngrade`, `invAgree`, `invUnknownSilent` | no violation | no violation (`0x3e8238135cdc1f92`) | no violation (`0xda43aad64bb2d237`) |
 
 (\*) Under strict, Quint warns that `obsLooseHsBeforeCookie` was never reached. That is expected: the observation is only reachable under the loose reading.
 
-(†) Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected: `downgrade_spec` has no lower retry and no lists.
+(†) In each of the three runs the sender reached epoch 2 in about 1 740 of the 100 000 traces, and the receiver in about 680.
+
+(‡) Quint warns that `obsRetryLower` and `obsListAbort` were never reached. That is expected: `downgrade_spec` has no lower retry and no lists.
 
 ## Traces
 
 `traces/<instance>.itf.json` is the counterexample for a weakened instance. `traces/finding_*.itf.json` comes from a random run of a spec-level property on the guarded model. `traces/test_<name>.itf.json` is one deterministic scenario: a required vector, a witness, or a finding.
 
-Variable names in the ITF files carry the module path, for example `epoch_guarded::epoch::rx`.
+Variable names in the ITF files carry the module path, for example `epoch_guarded::epoch::rx`. In the ADR 0005 traces the base state is under `epoch_adr5::B::`, for example `epoch_adr5::B::tx`, and the ADR state under `<instance>::epoch_adr5::`, for example `epoch_adr5_w_noRehs::epoch_adr5::ack`.
 
 The traces are reproducible. Two runs with the same flags produce identical `states`; only the `#meta` timestamp differs. This was checked on `epoch_w_noOldWindow` with the default 12 rust threads and with `--n-threads=1`.
 
 To read a trace:
 
 - `lastAction` names the step that was taken.
+  In the ADR 0005 traces it also names `endRekey`, `endStall`, `stallRehs`, `peerSend`, and, for a received reverse cell, `ack`, `lateAck`, `peerRecv` (no confirmation of the current epoch) or `peerRecvStale` (old session).
 - `lastRx` (epoch model) records the receiver's view of the last cell:
   - `kind`: accept, commit, which drop;
   - `decryptEpoch`: which key, if any, an AEAD check used;
@@ -326,6 +386,14 @@ To read a trace:
 - **Small parameters.** The model uses small values (see Abstractions). Wraparound of the 48-bit epoch and 64-bit nonce, and overflow in general, are not modelled.
 - **Not an implementation proof.** Nothing here shows the Rust code in `crates/` matches the spec.
 - **Reduced reverse direction (epoch).** The reverse direction is the single event `peerAuth`, and both ends re-handshake atomically. The re-handshake itself (Noise, suite 2) is not modelled.
+- **ADR 0005 model.**
+  - The re-handshake is one atomic step that resets both directions and rotates the session id. A re-handshake that is under way, lost or raced by the peer is not modelled. This is why the model cannot judge the "a later acknowledgement does not cancel it" rule (FINDINGS.md, "ADR 0005").
+  - Only one direction carries data. The reverse direction only carries confirmations, and identical confirmations in flight merge into one (`rev` is a set).
+  - The confirmation is the epoch echo of #15. The ADR 0002 encoding is still open, and the model assumes only what the ADR asks of it: the receiver confirms every epoch it accepts.
+  - M = 2, so an unacknowledged epoch carries one cell before the check, and acknowledged epochs carry two.
+  - "No rate limit" is `RL` above the step bound.
+  - `propNoDeadStall` counts only acknowledgements that can still arrive over the honest network. A replay by the adversary could also deliver one, as in the base model.
+  - `MAX_GEN` bounds only the hourly re-handshake. The re-handshake started at an unacknowledged epoch end is not bounded, so a pending one can always run. Forged cells still use sessions 0 to `MAX_GEN` only.
 - **Simplified cookies.** Secret rotation and address changes (S2:104) are not modelled, and cookie validity is an abstract predicate.
 - **Simplified reassembly.** Reassembly is one state per source. Fragment contents, overlap and duplicate rules (S2:85) are not modelled; only the fragment count is. Memory-pressure eviction is not modelled.
 - **Downgrade model scope.** Only the Noise XX shape is modelled. IK, whose first message has a key, and the suite 2 cookie round trip are left out. Lists are modelled as sets of versions with their encoding (sorted, no duplicates, bounded) assumed. The attacker cannot complete a handshake as either party. The conservative suite, PSK profiles (S2:113) and TCP (close on unknown version) are not modelled.

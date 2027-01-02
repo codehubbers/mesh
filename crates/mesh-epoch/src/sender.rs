@@ -88,9 +88,9 @@ pub(crate) struct Sender<C> {
 impl<C: TransportCipher> Sender<C> {
     /// Starts a direction at nonce 0, as every handshake does.
     ///
-    /// The peer does not count as live yet. WIRE_FORMAT.md does not say whether
-    /// completing the handshake is proof enough; a caller that thinks so can
-    /// follow this with [`Sender::on_peer_authenticated`].
+    /// The peer does not count as live until one of its cells authenticates.
+    /// WIRE_FORMAT.md does not say whether completing the handshake is proof
+    /// enough, and [`Duplex`](crate::Duplex) gives callers no way to say so.
     ///
     /// Give each key to one sender, once.
     pub(crate) fn new(

@@ -8,6 +8,8 @@ description = "Checks the language-neutral conformance vectors in vectors/ again
 publish = false
 
 [dev-dependencies]
+mesh-crypto = { path = "../mesh-crypto" }
+mesh-epoch = { path = "../mesh-epoch" }
 mesh-wire = { path = "../mesh-wire" }
 
 [dependencies]

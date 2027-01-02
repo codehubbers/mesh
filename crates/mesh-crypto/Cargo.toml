@@ -1,0 +1,17 @@
+[package]
+name = "mesh-crypto"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.87"
+repository.workspace = true
+description = "Thin wrappers over audited crates for the wire version 1 primitives: ChaCha20-Poly1305, BLAKE2s and X25519"
+
+# Each dependency has its "zeroize" feature on, so the library wipes its own
+# copy of a key when it is dropped. The const assertions in the source fail to
+# compile if one of them is ever switched off.
+[dependencies]
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+blake2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.8", default-features = false }

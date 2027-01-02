@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! X25519 against RFC 7748 sections 5.2 and 6.1, and the all-zero check.
+//! X25519 against RFC 7748 sections 5.2 and 6.1, and small-order keys.
 
 mod common;
 
 use common::unhex;
-use mesh_crypto::x25519::{PublicKey, SecretKey, ZeroSharedSecret};
+use mesh_crypto::x25519::{PublicKey, SecretKey};
 
 #[test]
 fn x25519_rfc7748_section_5_2() {
@@ -24,9 +24,7 @@ fn x25519_rfc7748_section_5_2() {
     ];
     for (scalar, u, output) in vectors {
         let secret = SecretKey::from_bytes(unhex(scalar));
-        let shared = secret
-            .diffie_hellman(&PublicKey::from_bytes(unhex(u)))
-            .unwrap();
+        let shared = secret.diffie_hellman(&PublicKey::from_bytes(unhex(u)));
         assert_eq!(shared.expose_secret(), &unhex::<32>(output));
     }
 }
@@ -51,21 +49,15 @@ fn x25519_rfc7748_section_6_1() {
     );
 
     let k = unhex::<32>("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
-    assert_eq!(
-        alice.diffie_hellman(&bob_public).unwrap().expose_secret(),
-        &k
-    );
-    assert_eq!(
-        bob.diffie_hellman(&alice_public).unwrap().expose_secret(),
-        &k
-    );
+    assert_eq!(alice.diffie_hellman(&bob_public).expose_secret(), &k);
+    assert_eq!(bob.diffie_hellman(&alice_public).expose_secret(), &k);
 }
 
 /// Small-order u-coordinates: 0, 1, the two points of order 8, and p - 1,
 /// p and p + 1. Each makes the shared secret all zeros for every secret key.
-/// OpenSSL (through Python's `cryptography`) refuses all seven too.
+/// Following Noise section 12.1, the zeros are returned, not refused.
 #[test]
-fn small_order_public_keys_are_rejected() {
+fn small_order_public_keys_give_all_zeros() {
     let small_order = [
         "0000000000000000000000000000000000000000000000000000000000000000",
         "0100000000000000000000000000000000000000000000000000000000000000",
@@ -80,8 +72,8 @@ fn small_order_public_keys_are_rejected() {
         for hex in small_order {
             let public = PublicKey::from_bytes(unhex(hex));
             assert_eq!(
-                secret.diffie_hellman(&public).unwrap_err(),
-                ZeroSharedSecret,
+                secret.diffie_hellman(&public).expose_secret(),
+                &[0u8; 32],
                 "{hex}"
             );
         }
@@ -92,7 +84,7 @@ fn small_order_public_keys_are_rejected() {
 fn debug_output_contains_no_secrets() {
     let secret = SecretKey::from_bytes([0x11; 32]);
     let peer = SecretKey::from_bytes([0x22; 32]).public_key();
-    let shared = secret.diffie_hellman(&peer).unwrap();
+    let shared = secret.diffie_hellman(&peer);
 
     assert_eq!(format!("{secret:?}"), "SecretKey(<redacted>)");
     assert_eq!(format!("{shared:?}"), "SharedSecret(<redacted>)");

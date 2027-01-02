@@ -6,12 +6,13 @@
 //! bytes to [`SecretKey::from_bytes`], so the same code runs with an
 //! operating system RNG, a hardware RNG or a test vector.
 //!
-//! [`SecretKey::diffie_hellman`] rejects an all-zero shared secret. That
-//! happens when the peer's public key is a point of small order. RFC 7748
-//! section 6.1 says both sides MAY check for it and abort. Noise section 12.1
-//! allows the check but discourages it, because it adds implementation
-//! variance. WIRE_FORMAT.md does not say either way yet, so this is a choice
-//! of this crate, and the spec may still overrule it.
+//! [`SecretKey::diffie_hellman`] does not reject an all-zero shared secret,
+//! which is the result when the peer's public key is a point of small order.
+//! RFC 7748 section 6.1 allows the check. Noise section 12.1 allows it too but
+//! discourages it: it "adds complexity and implementation variance, and does
+//! not improve security". This crate follows Noise, as `snow` does, so every
+//! implementation treats the same handshake cell the same way. WIRE_FORMAT.md
+//! does not say either way yet, and the spec may still overrule this.
 
 use x25519_dalek::{SharedSecret as DalekShared, StaticSecret};
 use zeroize::ZeroizeOnDrop;
@@ -26,19 +27,6 @@ const _: () = {
     assert_zeroized::<StaticSecret>();
     assert_zeroized::<DalekShared>();
 };
-
-/// The Diffie-Hellman result was all zeros, because the peer's public key has
-/// small order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ZeroSharedSecret;
-
-impl core::fmt::Display for ZeroSharedSecret {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("X25519 shared secret is all zeros")
-    }
-}
-
-impl core::error::Error for ZeroSharedSecret {}
 
 /// An X25519 public key, the u-coordinate of a point in RFC 7748 encoding.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -80,21 +68,13 @@ impl SecretKey {
 
     /// `X25519(k, their_public)`.
     ///
-    /// # Errors
-    ///
-    /// [`ZeroSharedSecret`] if the result is all zeros. The check runs in
-    /// constant time.
-    pub fn diffie_hellman(
-        &self,
-        their_public: &PublicKey,
-    ) -> Result<SharedSecret, ZeroSharedSecret> {
-        let shared = self
-            .0
-            .diffie_hellman(&x25519_dalek::PublicKey::from(their_public.0));
-        if !shared.was_contributory() {
-            return Err(ZeroSharedSecret);
-        }
-        Ok(SharedSecret(shared))
+    /// The result is all zeros if `their_public` has small order. It is
+    /// returned like any other result; see the module documentation.
+    pub fn diffie_hellman(&self, their_public: &PublicKey) -> SharedSecret {
+        SharedSecret(
+            self.0
+                .diffie_hellman(&x25519_dalek::PublicKey::from(their_public.0)),
+        )
     }
 }
 
@@ -107,7 +87,7 @@ impl core::fmt::Debug for SecretKey {
     }
 }
 
-/// The output of [`SecretKey::diffie_hellman`]. Never all zeros.
+/// The output of [`SecretKey::diffie_hellman`].
 ///
 /// It cannot be cloned, prints as redacted, and is overwritten with zeros when
 /// dropped.

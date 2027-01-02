@@ -2,13 +2,13 @@
 
 Thin wrappers over audited crates for the primitives of [wire version 1](../../WIRE_FORMAT.md): ChaCha20-Poly1305, BLAKE2s and X25519.
 
-> **Status: for review.** Not audited. [WIRE_FORMAT.md](../../WIRE_FORMAT.md) does not define four of its behaviours yet, so they follow the Noise specification and RFC 7748 for now. They change if the spec decides otherwise.
+> **Status: for review.** Not audited. [WIRE_FORMAT.md](../../WIRE_FORMAT.md) does not define four of its behaviours yet, so they follow the Noise specification for now. They change if the spec decides otherwise.
 
 ## What it does
 
 - **`aead`**: ChaCha20-Poly1305 seal and open, in place on the caller's buffer, with the tag returned separately. The 64-bit wire nonce fills the 12-byte AEAD nonce as Noise lays it out. `rekey` derives the next key.
 - **`hash`**: BLAKE2s-256 over one or more input parts.
-- **`x25519`**: a key pair from 32 random bytes the caller supplies, and Diffie-Hellman that rejects an all-zero shared secret.
+- **`x25519`**: a key pair from 32 random bytes the caller supplies, and Diffie-Hellman.
 
 Every primitive comes from a maintained crate. This crate adds no primitive and no protocol combiner.
 
@@ -19,7 +19,7 @@ Every primitive comes from a maintained crate. This crate adds no primitive and 
 | How does the 8-byte nonce fill the AEAD's 12 bytes? | Four zero bytes, then the counter in little-endian order | Noise rev. 34, section 12.3 |
 | What does `Rekey()` compute? | The first 32 bytes of encrypting 32 zero bytes under nonce 2^64 - 1 with empty associated data | Noise rev. 34, section 4.2 |
 | May a message use nonce 2^64 - 1? | No, seal and open refuse it | Noise rev. 34, section 5.1 |
-| Is an all-zero X25519 result an error? | Yes | RFC 7748 section 6.1 allows it. Noise rev. 34 section 12.1 allows it but discourages it |
+| Is an all-zero X25519 result an error? | No, it is returned like any other result, as in `snow` | Noise rev. 34, section 12.1, which discourages the check that RFC 7748 section 6.1 allows |
 
 `mesh-epoch` makes the same first three choices. Its `DESIGN.md` lists them too.
 

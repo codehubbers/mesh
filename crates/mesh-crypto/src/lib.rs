@@ -13,13 +13,13 @@
 //!   Noise nonce, and computes Noise's default `REKEY()`.
 //! - [`hash`] computes BLAKE2s-256.
 //! - [`x25519`] builds key pairs from caller randomness, and runs
-//!   Diffie-Hellman that rejects an all-zero result.
+//!   Diffie-Hellman.
 //!
 //! Four of those choices are not in WIRE_FORMAT.md yet. Until the spec
-//! settles them, [`aead::noise_nonce`], [`aead::rekey`] and the refusal of
-//! [`aead::RESERVED_NONCE`] follow the Noise specification (revision 34), and
-//! the all-zero check in [`x25519::SecretKey::diffie_hellman`] follows
-//! RFC 7748 section 6.1.
+//! settles them, [`aead::noise_nonce`], [`aead::rekey`], the refusal of
+//! [`aead::RESERVED_NONCE`] and the absence of an all-zero check in
+//! [`x25519::SecretKey::diffie_hellman`] follow the Noise specification
+//! (revision 34).
 //!
 //! Secret keys cannot be cloned, print as redacted, and are overwritten with
 //! zeros when dropped. There is no randomness, no clock and no heap use here.

@@ -1,6 +1,6 @@
 # Spec findings from the Quint models
 
-These are ambiguities, gaps and failure modes in `WIRE_FORMAT.md` (WF) and `SUITE_2.md` (S2) that the models in this directory exposed. Line numbers refer to commit `a43b524`. Each finding names the trace that shows it. Traces are ITF JSON files under `traces/`:
+These are ambiguities, gaps and failure modes in `WIRE_FORMAT.md` (WF) and `SUITE_2.md` (S2) that the models in this directory exposed. Line numbers refer to commit `a43b524`, except in the downgrade section (D1 to D4), which uses commit `4bb6dd7`. Each finding names the trace that shows it. Traces are ITF JSON files under `traces/`:
 
 - `test_<name>.itf.json` traces are deterministic and short. They come from `quint test`.
 - `finding_*` traces come from random simulation (`quint run`). They are longer and seed-dependent.
@@ -223,6 +223,54 @@ WF:43 says unconditionally that "a responder never sends more bytes than it rece
 ### C7. The padding paragraph is inactive under the strict reading (confirms issue #28)
 
 `traces/test_strictHonestCompletesWithoutPaddingTest.itf.json` completes a handshake under strict with no initiator padding cell. The budget ends at verification, and before verification only the cookie is sent. `traces/test_looseHsNeedsPaddingTest.itf.json` shows that under loose the responder cannot send a handshake cell before the cookie without a padding cell. S2:98 is therefore needed only under the loose reading.
+
+## Version downgrade (WIRE_FORMAT.md ground rules, SUITE_2.md section 1)
+
+Line numbers in this section refer to commit `4bb6dd7`. TM is THREAT_MODEL.md. None of D1 to D4 has been raised on the spec yet.
+
+The spec as written holds up in the model. `downgrade_spec` binds the version into the transcript (S2:17), drops unknown versions silently (S2:16, TM:38) and never retries at a lower version (S2:16). Under it, `propNoDowngrade`, `invAgree` and `invUnknownSilent` all hold. The findings are about what the spec leaves to an unmerged proposal, and about which sentence actually binds the version byte.
+
+### D1. Discussion #13's downward retry has nothing to check on a version 1 handshake (medium)
+
+The discussion #13 decision says that without a signed `addr` record, peers "retry downward on timeout, bounded by the local `min_version`, and the result is still bound in the transcript". The same decision keeps version 1 free of negotiation ("v1 stays as it is"), so a version 1 handshake carries no version list. Two documents make a node that supports both versions plausible:
+
+- ADR 0003 L20 runs v0 on version 1;
+- S2:14 makes version 2 the first public suite.
+
+Take two nodes that both support {1, 2}, with `min_version` = 1. The attacker drops the version 2 initiation until the initiator gives up. The initiator retries at version 1 and completes a version 1 session. Binding the result into the transcript does not help: nothing in the version 1 handshake was changed. The attacker suppressed one handshake, and the initiator started another.
+
+- **Trace:** `traces/finding_downgrade_lists_v1.itf.json` (`downgrade_lists_v1`, steps ≤ 6: drop, give up, retry at 1, complete at 1).
+- **Contrast:**
+  - `downgrade_lists`, where both versions carry lists, holds.
+  - `downgrade_w_listsUnchecked` shows the highest-common check is what makes it hold.
+  - `downgrade_ws_listsActOnHint` shows that, with the check, even an initiator that acts on forged hints is safe.
+- **Conflict:** S2:16 forbids any fallback to version 1, so the discussion rule with `min_version` = 1 contradicts it. `downgrade_w_fallback`, the spec with S2:16 removed, behaves the same way.
+- **Suggestion:** the "Future version negotiation" section that discussion #13 asks for should say that `min_version` is at least 2 on any node that supports version 2. Equivalently, a node never retries down to a version that carries no list. Version 1 would then be used only by explicit configuration, for example on a test network.
+- **Fix checked:** `downgrade_lists_v1_fix`, the same settings with `min_version` = 2, satisfies `propNoDowngrade`, `invAgree` and `invUnknownSilent`.
+
+### D2. Only S2:17 binds the version byte of an initiation, and WIRE_FORMAT.md does not state it for version 1 (medium)
+
+WF:11 says plaintext header fields are associated data of the sealed payload, "and any tampering with the header fails the AEAD at the next hop". That cannot hold for the first cell of an XX handshake: Noise XX message 1 carries no key (`-> e`). The suite 2 initiation is sent before the cookie round trip (S2:93), and its pattern is still open (S2:159), so whether it is sent under a key is not defined. The version byte of an XX initiation is therefore unauthenticated when it arrives. A rewrite is caught only when the next authenticated flight is checked, and only if the version is in the transcript.
+
+S2:17 requires that binding ("bound into the Noise prologue or pattern identity and into the handshake transcript"). WIRE_FORMAT.md defines version 1 and says only "One fixed suite, no negotiation" (WF:21). Whether S2:17 also applies to version 1 is not said. S2:160 still lists the combiner's "anti-downgrade inputs" as open.
+
+- **Trace:** `traces/downgrade_w_unbound.itf.json`, steps ≤ 4. The initiator supports only {2} and the responder only {1}. With the version left out of the transcript, the attacker rewrites the byte in both directions, and the two sides complete one attempt at different versions.
+- **Caveat:** this rests on the label abstraction. Real version 1 and version 2 flights differ in structure and key schedule, and WF:11 would cover the header of every flight sent under a key. The trace shows only that the binding is the model's sole defence against the rewrite.
+- **Suggestion:**
+  - Add a ground rule to WIRE_FORMAT.md: for every version, the version byte, or the whole header, of each handshake cell is mixed into the Noise prologue or handshake hash.
+  - Limit WF:11 to cells sent under a key. The open question at WF:151 already doubts "at the next hop" for relays.
+
+### D3. "Weaker" is defined only between version 1 and version 2 (low, not modelled)
+
+S2:13-14 order version 1 (internal test suite) below version 2 (first public suite). The conservative suite gets "a different version number" (S2:15) and "is not automatically more secure in every respect" (S2:51). No order therefore says whether moving from the conservative suite to version 2 is a downgrade. S2:15 says the conservative suite "is not a runtime fallback from version 2". It does not say whether a conservative-suite node may fall back to version 2, and S2:16 only names "fall back to version 1" and removing the post-quantum component. The model uses versions 1 and 2 only.
+
+- **Suggestion:** state that every switch between suites, in either direction, is configuration and never a runtime reaction.
+
+### D4. Rules the model had to assume (low)
+
+- **Which version a node starts with.** When a node supports more than one version, the spec does not say which it starts with for a new peer. The model starts at the highest. Discussion #13 says the same, and also proposes learning the peer's versions from the signed `addr` record (#8).
+- **Version 1 nodes are unreachable under the literal reading.** Under S2:16 read literally, a node supporting {1, 2} that starts at 2 never reaches a node supporting only {1}. In the model this follows from the rules: the initiator never attempts version 1, and a rewritten version byte fails the transcript check. No separate property checks it. That is fail-closed and probably intended, but no document says it.
+- **No receive rule for an unknown version in WIRE_FORMAT.md.** WIRE_FORMAT.md has no rule for receiving an unknown version byte. The rule comes from S2:16 ("fail closed") and TM:38 ("stay silent"). The discussion #13 decision adds two more rules that are not in WF: only byte 0 is frozen across versions, and over TCP an unknown version closes the connection.
 
 ## Agreement with PR #24 (Z3 model)
 
